@@ -134,5 +134,7 @@
 			"GX_DEPLOYABLE_MAGAZINE_RQ11B_UAV","B_UAV_01_backpack_F","B_UAV_06_backpack_F","B_UAV_06_medical_backpack_F","GX_UAVBattery","B_UavTerminal","ACE_UAVBattery"
 		}; };
 		class LR_RADIO { note = "RTG AN/PRC-155 radio packs"; items[] = { "rtg_ANPRC155*" }; };
-		class PILOT { items[] = { "H_PilotHelmetHeli_B","H_CrewHelmetHeli_B","H_PilotHelmetFighter_B","U_B_HeliPilotCoveralls","U_B_PilotCoveralls" }; };
+		class PILOT { note = "flight helmets and coveralls"; items[] = { "H_PilotHelmetHeli_B","H_CrewHelmetHeli_B","H_PilotHelmetFighter_B","U_B_HeliPilotCoveralls","U_B_PilotCoveralls","ACE_NVG_Wide*" }; };
+		class CREW { note = "vehicle crew helmets (RHS CVC, vanilla)"; items[] = { "rhsusf_cvc_*","H_HelmetCrew_B","H_HelmetCrew_I","-*_ess" }; };
+		class VEHICLE_TOOLS { items[] = { "ToolKit","ACE_wirecutter","ACE_EntrenchingTool" }; };
 	};
