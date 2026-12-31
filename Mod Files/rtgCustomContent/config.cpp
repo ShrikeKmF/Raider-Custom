@@ -87,7 +87,12 @@ class CfgPatches {
             "a3_map_altis_scenes",
             "a3_map_vr_scenes",
             "a3_map_stratis_scenes",
-            "ace_csw"
+            "ace_csw",
+            // RTG Role Arsenal
+            "cba_main",
+            "ace_common",
+            "ace_arsenal",
+            "ace_interact_menu"
         };
         author = "Shrike";
         authors[] = {"Shrike"};
@@ -99,6 +104,7 @@ class CfgPatches {
 // https://community.bistudio.com/wiki/Arma_3:_Functions_Library#Adding_a_Function
 
 class CfgFunctions {
+    #include "\rtgCustomContent\Config\RoleArsenal_cfgFunctions.hpp"
     class RTG {
         tag = "RTG";
         class Functions {
@@ -110,20 +116,6 @@ class CfgFunctions {
             class checkPouchUses {};
             class unconIcon {};
             class spawnCrate {};
-        };
-        class Arsenal {
-            file = "rtgCustomContent\functions\arsenal";
-            class arsenalInit {};
-            class arsenalCamo {};
-            class arsenalItems {};
-            class roleData {};
-            class roleKit {};
-            class openRoleSelect {};
-            class populateRoles {};
-            class onRoleSelect {};
-            class confirmRole {};
-            class applyRole {};
-            class checkLoadout {};
         };
     };
 };
@@ -144,7 +136,8 @@ class CfgFunctions {
 #include "\rtgCustomContent\Config\UI\Main Menu Join Button.hpp"
 #include "\rtgCustomContent\Config\UI\Map Markers.hpp"
 #include "\rtgCustomContent\Config\UI\Intro Video.hpp"
-#include "\rtgCustomContent\Config\UI\Role Select.hpp"
+// RTG Role Arsenal (port of the 17th Role Arsenal): class RTGRA
+#include "\rtgCustomContent\RoleArsenal\config.hpp"
 
 // General
 #include "\rtgCustomContent\Config\cfgAmmo.hpp"
