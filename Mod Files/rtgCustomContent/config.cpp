@@ -76,6 +76,7 @@ class CfgPatches {
             "qav_marshall",
             "MPP_PISTOLS",
             "m1301_isv",
+            "Armbands",
             "rhsusf_c_weapons",
             "rhs_c_weapons",
             "A3_Data_F",
@@ -150,6 +151,7 @@ class CfgFunctions {
 #include "\rtgCustomContent\Config\cfgMagazines.hpp"
 #include "\rtgCustomContent\Config\cfgVehicles.hpp"
 #include "\rtgCustomContent\Config\cfgWeapons.hpp"
+#include "\rtgCustomContent\Config\Equipment\RTG Armbands Facewear.hpp"
 #include "\rtgCustomContent\Config\cfgMagazineWells.hpp"
 #include "\rtgCustomContent\Config\cfgFactionClasses.hpp"
 #include "\rtgCustomContent\Config\cfgEditorSubcategories.hpp"
