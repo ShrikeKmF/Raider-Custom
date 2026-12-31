@@ -3,11 +3,12 @@
 
   visibility.py <arma3_x64_*.rpt> <screenshots folder> [--run vis_12345] [--csv out.csv]
 
-For each object distance the mission takes two screenshots from the same camera: units shown
-and units hidden. An object's signature is how much its screen box changes between the two.
-It counts as drawn when its signature is at least half of what it was at 10 km.
-Objects with no clear signature even at 10 km (off screen, behind terrain, under one pixel)
-are left out and counted separately. Needs numpy and Pillow.
+For each view and object distance the mission takes two screenshots from the same camera:
+units shown and units hidden. An object's signature is how much its screen box changes between
+the two. It counts as drawn when its signature is at least half of what it was at the longest
+distance. An object counts as missing at a distance if it is missing in any view where it had a
+clear signature. Objects with no clear signature in any view (behind terrain, under a pixel)
+are left out and listed by distance band, so a gap can't hide. Needs numpy and Pillow.
 """
 import argparse
 import csv
@@ -21,7 +22,6 @@ import numpy as np
 from PIL import Image
 
 LINE = re.compile(r"RTGB\|(\w+)\|(.*)$")
-NAME = re.compile(r"^(?P<run>.+)_(?P<mode>none|feature)_(?P<ovd>\d+)_(?P<what>units2|units|empty)$")
 
 
 def load(path):
@@ -33,105 +33,122 @@ def box_diff(a, b, box):
     return float(np.abs(a[y0:y1, x0:x1] - b[y0:y1, x0:x1]).mean())
 
 
+def band(dist):
+    return f"{dist // 1000}–{dist // 1000 + 1} km"
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("rpt")
     ap.add_argument("shots")
-    ap.add_argument("--run", help="run id, default: the last visibility run in the RPT")
-    ap.add_argument("--csv", help="write one row per object and step")
-    ap.add_argument("--keep", type=float, default=0.5, help="share of the 10 km signature that counts as drawn")
+    ap.add_argument("--run", help="run id, default: the last distant-unit run in the RPT")
+    ap.add_argument("--csv", help="write one row per object, view and step")
+    ap.add_argument("--keep", type=float, default=0.5, help="share of the reference signature that counts as drawn")
     args = ap.parse_args()
 
-    starts, layout, shots = {}, defaultdict(list), defaultdict(list)
+    starts, layout, shots = {}, defaultdict(dict), defaultdict(list)
     with open(args.rpt, encoding="utf-8", errors="replace") as f:
         for raw in f:
             m = LINE.search(raw.rstrip("\r\n"))
             if not m:
                 continue
-            kind, data = m.group(1), json.loads(m.group(2))
+            try:
+                data = json.loads(m.group(2))
+            except json.JSONDecodeError:
+                print(f"<!-- skipped unreadable line: {raw.strip()[:120]} -->")
+                continue
+            kind = m.group(1)
             if kind == "visstart":
                 starts[data[0]] = data
             elif kind == "layout":
-                layout[data[0]].extend(data[1])
+                run, view, chunk = data
+                for o in chunk:
+                    layout[(run, view)][o[0]] = o
             elif kind == "shot":
-                shots[data[0]].append(data[1])
+                shots[data[0]].append((data[1], data[2] if len(data) > 2 else True))
     if not starts:
         sys.exit("No distant-unit run found in this RPT.")
     run = args.run or list(starts)[-1]
-    _, szx, szy, szw, szh, *_ = starts[run]
-    objs = layout[run]
+    _, szx, szy, szw, szh, count, views, *_ = starts[run]
+    view_names = [v[0] for v in views]
+    name_re = re.compile(rf"^{re.escape(run)}_(?P<view>{'|'.join(map(re.escape, view_names))})_"
+                         r"(?P<mode>none|feature)_(?P<ovd>\d+)_(?P<what>units2|units|empty)$")
 
+    failed = [n for n, ok in shots[run] if not ok]
+    if failed:
+        print(f"Warning: {len(failed)} screenshots failed in the game; their steps are skipped.\n")
     folder = Path(args.shots)
     images = {}
-    for name in shots[run]:
-        m = NAME.match(name)
-        p = folder / f"{name}.png"
-        if not m:
+    for name, ok in shots[run]:
+        m = name_re.match(name)
+        if not m or not ok:
             continue
+        p = folder / f"{name}.png"
         if not p.exists():
             sys.exit(f"Missing screenshot {p}. Copy all {run}_*.png files into {folder}.")
-        images[(m["mode"], int(m["ovd"]), m["what"])] = p
+        images[(m["view"], m["mode"], int(m["ovd"]), m["what"])] = p
 
-    steps = sorted({k[1] for k in images})
+    steps = sorted({k[2] for k in images})
     top = max(steps)
-    first = load(images[("none", top, "units")])
-    h, w = first.shape[:2]
+    ids = sorted({i for v in view_names for i in layout[(run, v)]})
+    info = {}
+    for v in view_names:
+        for i, o in layout[(run, v)].items():
+            info[i] = o
 
-    def box(o):
-        _, _, _, _, sx, sy, shalf = o
-        if sx < 0:
-            return None
-        cx = (sx - szx) / szw * w
-        cy = (sy - szy) / szh * h
-        half = max(3, int(round(shalf / szh * h * 1.2)))
-        x0, y0 = max(0, int(cx) - half), max(0, int(cy) - half)
-        x1, y1 = min(w, int(cx) + half + 1), min(h, int(cy) + half + 1)
-        return (x0, y0, x1, y1) if x1 > x0 and y1 > y0 else None
-
-    boxes = [box(o) for o in objs]
-
-    # Reference signature and noise floor at the longest distance.
-    ref_units, ref_empty = first, load(images[("none", top, "empty")])
-    noise_img = load(images[("none", top, "units2")]) if ("none", top, "units2") in images else None
-    ref = []
-    for b in boxes:
-        if b is None:
-            ref.append((0.0, 0.0))
+    # Per view: boxes, reference signature at the longest distance, noise floor.
+    ref, rows = {}, []
+    for v in view_names:
+        if (v, "none", top, "units") not in images:
             continue
-        sig = box_diff(ref_units, ref_empty, b)
-        noise = box_diff(ref_units, noise_img, b) if noise_img is not None else 0.0
-        ref.append((sig, noise))
-    has_sig = [s > max(3 * n, 2.0) for s, n in ref]
+        ref_units = load(images[(v, "none", top, "units")])
+        ref_empty = load(images[(v, "none", top, "empty")])
+        noise_key = (v, "none", top, "units2")
+        noise_img = load(images[noise_key]) if noise_key in images else None
+        h, w = ref_units.shape[:2]
+        for i, o in layout[(run, v)].items():
+            _, _, _, _, sx, sy, shalf = o
+            if sx < szx or sx > szx + szw or sy < szy or sy > szy + szh:
+                continue
+            cx, cy = (sx - szx) / szw * w, (sy - szy) / szh * h
+            half = max(3, int(round(shalf / szh * h * 1.2)))
+            b = (max(0, int(cx) - half), max(0, int(cy) - half), min(w, int(cx) + half + 1), min(h, int(cy) + half + 1))
+            if b[2] <= b[0] or b[3] <= b[1]:
+                continue
+            sig = box_diff(ref_units, ref_empty, b)
+            noise = box_diff(ref_units, noise_img, b) if noise_img is not None else 0.0
+            if sig > max(3 * noise, 2.0):
+                ref[(v, i)] = (b, sig)
 
-    rows = []
-    results = defaultdict(dict)
+    scored = {i for (_, i) in ref}
+    left_out = [i for i in ids if i not in scored]
+
+    missing = defaultdict(set)  # (mode, ovd) -> ids
     for mode in ("none", "feature"):
         for ovd in steps:
-            if (mode, ovd, "units") not in images:
-                continue
-            u, e = load(images[(mode, ovd, "units")]), load(images[(mode, ovd, "empty")])
-            missing = []
-            for o, b, (rs, _), ok in zip(objs, boxes, ref, has_sig):
-                if not ok:
+            for v in view_names:
+                if (v, mode, ovd, "units") not in images or (v, mode, ovd, "empty") not in images:
                     continue
-                s = box_diff(u, e, b)
-                drawn = s >= args.keep * rs
-                if not drawn:
-                    missing.append(o)
-                rows.append([mode, ovd, o[0], o[1], o[2], o[3], round(rs, 2), round(s, 2), int(drawn)])
-            results[mode][ovd] = missing
+                u = load(images[(v, mode, ovd, "units")])
+                e = load(images[(v, mode, ovd, "empty")])
+                for (rv, i), (b, rs) in ref.items():
+                    if rv != v:
+                        continue
+                    s = box_diff(u, e, b)
+                    drawn = s >= args.keep * rs
+                    if not drawn:
+                        missing[(mode, ovd)].add(i)
+                    o = info[i]
+                    rows.append([v, mode, ovd, i, o[1], o[2], o[3], round(rs, 2), round(s, 2), int(drawn)])
 
-    total = sum(has_sig)
+    total = len(scored)
     print(f"## Distant-unit test {run}\n")
-    print(f"{len(objs)} objects placed; {total} clearly visible at {top} m and scored. "
-          f"{len(objs) - total} left out (off screen, hidden by terrain or too small).\n")
+    print(f"{len(ids)} objects placed, {len(view_names)} views. {total} scored (clearly visible at {top} m in at least one view).\n")
     print("| Feature types | Object distance (m) | Drawn | Missing infantry | Missing vehicles | Missing fortifications | Nearest missing (m) |")
     print("|---|---:|---:|---:|---:|---:|---:|")
     for mode in ("none", "feature"):
         for ovd in steps:
-            if ovd not in results[mode]:
-                continue
-            miss = results[mode][ovd]
+            miss = [info[i] for i in missing.get((mode, ovd), ())]
             k = defaultdict(int)
             for o in miss:
                 k[o[1]] += 1
@@ -139,14 +156,26 @@ def main():
             print(f"| {mode} | {ovd} | {total - len(miss)}/{total} | {k['inf']} | {k['veh']} | {k['static']} | {near if near is not None else '-'} |")
     print()
     for mode in ("none", "feature"):
-        ok = [ovd for ovd in steps if ovd in results[mode] and not results[mode][ovd]]
+        ok = [ovd for ovd in steps if not missing.get((mode, ovd))]
         print(f"Shortest object distance with nothing missing ({mode}): {min(ok) if ok else 'none of the steps'}")
-    print("\nCheck the worst steps by eye too: open the units and empty screenshots side by side.")
+
+    print("\nLeft out (not clearly visible in any view, even at the longest distance):\n")
+    bands = defaultdict(lambda: defaultdict(int))
+    totals = defaultdict(int)
+    for i in ids:
+        totals[band(info[i][3])] += 1
+    for i in left_out:
+        bands[band(info[i][3])][info[i][1]] += 1
+    print("| Distance band | Placed | Left out: infantry | vehicles | fortifications |")
+    print("|---|---:|---:|---:|---:|")
+    for b in sorted(totals, key=lambda s: int(s.split("–")[0])):
+        print(f"| {b} | {totals[b]} | {bands[b]['inf']} | {bands[b]['veh']} | {bands[b]['static']} |")
+    print("\nIf a band is mostly left out, the result says nothing about that band: check those screenshots by eye.")
 
     if args.csv:
         with open(args.csv, "w", newline="") as f:
             wr = csv.writer(f)
-            wr.writerow(["mode", "ovd", "id", "kind", "type", "distance_m", "signature_10km", "signature", "drawn"])
+            wr.writerow(["view", "mode", "ovd", "id", "kind", "type", "distance_m", "signature_ref", "signature", "drawn"])
             wr.writerows(rows)
 
 

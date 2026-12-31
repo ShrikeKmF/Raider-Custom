@@ -10,6 +10,7 @@ Standard library only. Output is Markdown on stdout.
 """
 import argparse
 import csv
+import glob
 import json
 import re
 import statistics
@@ -182,7 +183,13 @@ def read_frame_csv(path, process):
 
 def cmd_frames(args):
     groups = defaultdict(list)
-    for p in args.csv:
+    paths = []
+    for pattern in args.csv:  # Windows shells don't expand *, so do it here
+        found = sorted(glob.glob(pattern))
+        if not found:
+            sys.exit(f"No files match {pattern}")
+        paths.extend(found)
+    for p in paths:
         p = Path(p)
         st = frame_stats(read_frame_csv(p, args.process))
         if st:

@@ -11,7 +11,7 @@ uses, and how much of the frame is drawing against simulation.
 | Question | Test | Who runs it |
 |---|---|---|
 | How much faster is a short object distance? | Bench sweep, YAAB | All three PCs |
-| What does AI cost? | Bench: battle against frozen units | All three PCs |
+| What do AI and combat cost? What do moving units cost? | Bench: battle, idle and frozen units | All three PCs |
 | Is the CPU the limit? | 720p and 1440p runs | All three PCs |
 | How many cores does Arma use, and is the main thread full? | Per-core log in every capture | All three PCs |
 | Do allocator and thread options change anything? | Launch option runs | All three PCs |
@@ -37,6 +37,11 @@ uses, and how much of the frame is drawing against simulation.
 - Arma video settings: preset High, sampling 100%, 1920×1080, V-sync off, view distance 10,000 m.
   Write down anything you had to change. The scripts set object distance themselves.
 - Leave the PC for 30 s after loading a scene before measuring.
+- Before the distant-unit test, empty the Screenshots folder (`Documents\Arma 3\Screenshots`, or under your
+  profile in `Arma 3 - Other Profiles`). Arma stops saving screenshots when that folder passes its size limit
+  (`maxScreenShotFolderSizeMB` in your `.Arma3Profile`, about 250 MB by default). Set it to 2000 for the test.
+
+If a test gets stuck, use **Reset (if a test got stuck)** from the action menu, or restart the mission.
 
 **Install the test mission.**
 
@@ -53,18 +58,20 @@ so every PC sees the same view. Without it, the scripts use wherever the player 
 
 ## Order of runs
 
-About 2.5 hours on each tester PC, 1 hour more on the PC that does the gameplay tests.
+About 3 hours on each tester PC, 1 hour more on the PC that does the gameplay tests.
 Every test writes to the RPT file (`%LOCALAPPDATA%\Arma 3\arma3_x64_*.rpt`). Send it after each session.
 
-### 1. Object distance sweep (test mission, ~35 min)
+### 1. Object distance sweep (test mission, ~50 min)
 
 From the action menu:
 
 1. **Bench: battle (AI on).** 192 soldiers fight 1.2 km in front of the camera.
    Five runs over 800 m, 1.5 km, 3 km, 6 km and 10 km. About 17 minutes.
-2. **Bench: frozen units (AI off).** Same soldiers, simulation off. About 17 minutes.
+2. **Bench: idle units (AI off, still animated).** Same soldiers, AI off, still simulated. About 17 minutes.
+3. **Bench: frozen units (AI off).** Same soldiers, simulation off: no AI, animation or physics. About 17 minutes.
 
-Optional, if time allows: **Bench: no units**.
+Battle minus idle is the cost of AI and combat (shooting, bullets, effects). Idle minus frozen is the cost
+of simulating the units themselves. Optional, if time allows: **Bench: no units**.
 
 Start `capture.ps1` for the per-core log during one battle run:
 `.\capture.ps1 -Label bench_battle -Seconds 900 -Delay 30`
@@ -94,12 +101,13 @@ and put everything back before the next:
 
 Run `capture.ps1 -Seconds 240 -Delay 15 -Label quick_<change>` alongside each one for the per-core log.
 
-### 4. Distant-unit test (~5 min, one PC minimum)
+### 4. Distant-unit test (~15 min, one PC minimum)
 
 **Distant-unit visibility** places 240 soldiers, 60 vehicles and 60 fortifications between 300 m and 6 km in
-front of the camera, frozen in place. At each object distance it takes two screenshots: units shown and
-units hidden. It does this twice: with no feature types, then with `setFeatureType 2` on as many objects
-as the engine accepts.
+front of the camera, frozen in place. At each object distance it takes two screenshots in each of four views:
+the normal view and three 3× zoomed views across the same area, as through a scope or binoculars.
+Units shown, then units hidden. It does this twice: with no feature types, then with `setFeatureType 2`
+on as many objects as the engine accepts. That is 84 screenshots.
 
 The engine allows 200 moving and 500 static feature objects, and flying aircraft count against the 200.
 So 300 units can't all be kept visible this way; the test reports how many the engine accepted and which
@@ -108,6 +116,10 @@ units still vanish.
 Send the RPT and the `vis_*.png` files from your Screenshots folder. Shrike scores them:
 
 `python tools/visibility.py arma3_x64_<date>.rpt <screenshots folder> --csv vis.csv`
+
+A unit counts as missing at a distance if it vanishes in any view where it was clearly visible at 10 km.
+The report also lists, by distance band, units too small or hidden to score in any view. If a band is mostly
+unscored, the result says nothing about it, so check those screenshots by eye.
 
 If the answer relies on feature types, also run **Bench: battle, units as features**, since drawing those
 units at all distances costs frame time too.
@@ -121,18 +133,19 @@ units at all distances costs frame time too.
 
 Any difference between 800 m and 10 km here is a gameplay problem for level 1.
 
-### 6. Profiling captures (one PC, ~20 min)
+### 6. Profiling captures (one PC, ~5 min)
 
 This needs the profiling build, which is a different game version, so keep its numbers apart from the rest.
 
 1. Steam › Arma 3 › Properties › Betas › `profiling`. Run `arma3profiling_x64.exe`, with no mods but this mission.
-2. Start **Bench: battle (AI on)** and wait until the 10 km step.
-3. Open the debug console (Esc) and run `diag_captureSlowFrame ["total", 0.03];`.
-   It captures the next frame slower than 30 ms. Save the capture. Do this three times.
-4. Repeat at the 800 m step.
+2. Use **Profiling build only: battle at 10 km with frame captures**. It runs the battle at 10 km five times and
+   writes three frame captures during each run, without pausing the game: 15 in all.
+3. The capture files are written next to the RPT file, and the RPT names each one. Send them with the RPT.
 
-From each capture, note the time in drawing and in simulation, as a share of the frame.
-The average is the **draw share** for Gate 1. Switch back to the stable branch afterwards.
+Shrike opens each capture in the profiling build's capture viewer (`diag_captureFrame` UI, paste the file
+contents in) and notes the time in drawing and in simulation as a share of the frame. The median over the
+15 is the **draw share** for Gate 1. Switch back to the stable branch afterwards.
+Don't use the action on the stable build: the capture command only exists in the profiling build.
 
 ## Results
 
@@ -140,7 +153,7 @@ Put files in [`results/`](results/README.md), one folder per PC. Then:
 
 ```
 python tools/analyse.py rpt   results/typical/arma3_x64_<date>.rpt
-python tools/analyse.py frames results/typical/yaab_10k/*.frames.csv results/typical/yaab_3k/*.frames.csv
+python tools/analyse.py frames "results/typical/yaab_10k/*.frames.csv" "results/typical/yaab_3k/*.frames.csv"
 python tools/analyse.py cores  results/typical/bench_battle.cores.csv
 ```
 

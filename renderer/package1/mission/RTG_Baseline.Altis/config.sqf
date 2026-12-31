@@ -23,6 +23,8 @@ createHashMapFromArray [
     ["visMinDist", 300],
     ["visMaxDist", 6000],
     ["visHalfAngle", 20],
+    // Views scored: [name, field of view, degrees right of the facing]. 0.25 is about 3x zoom.
+    ["visViews", [["wide", 0.75, 0], ["zoomL", 0.25, -13], ["zoomC", 0.25, 0], ["zoomR", 0.25, 13]]],
 
     // AI sight: a spotter watches standing enemies at these distances.
     ["sightDistances", [300, 600, 900, 1200, 1500, 2000]],

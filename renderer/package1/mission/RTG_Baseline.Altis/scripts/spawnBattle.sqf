@@ -1,5 +1,6 @@
 // Two lines of infantry facing each other in front of the camera.
-// _mode "battle": AI fights. "frozen": same units, simulation off after they land (AI off).
+// _mode "battle": AI fights. "idle": same units, AI off but still simulated and animated.
+// "frozen": same units, simulation off after they land (no AI, animation or physics).
 // _features true: setFeatureType 2 on each unit; returns how many the engine accepted.
 params ["_mode", ["_features", false]];
 private _gps = RTGB_cfg get "battleGroupsPerSide";
@@ -28,6 +29,9 @@ private _groups = [];
 
 RTGB_groups = _groups;
 
+if (_mode == "idle") then {
+    { { _x disableAI "ALL" } forEach units _x } forEach _groups;
+};
 if (_mode == "frozen") then {
     uiSleep 3;
     { { _x enableSimulation false } forEach units _x } forEach _groups;

@@ -55,33 +55,45 @@ hintSilent "";
 { (_x select 0) enableSimulation false } forEach _objs;
 uiSleep 2;
 
-// Screen position and half-height of each object, in UI units. The camera does not move.
-["visstart", [_run, safeZoneX, safeZoneY, safeZoneW, safeZoneH, count _objs, call RTGB_fnc_settings]] call RTGB_fnc_log;
-private _layout = [];
+// One wide view, then three zoomed views across the cone, as through a scope or binoculars.
+// For each view: screen position and half-height of each object, in UI units.
+private _views = RTGB_cfg get "visViews";
+["visstart", [_run, safeZoneX, safeZoneY, safeZoneW, safeZoneH, count _objs, _views, call RTGB_fnc_settings]] call RTGB_fnc_log;
 {
-    _x params ["_o", "_kind", "_dist"];
-    private _bb = boundingBoxReal _o;
-    private _mid = ((_bb select 0) vectorAdd (_bb select 1)) vectorMultiply 0.5;
-    private _hh = (((_bb select 1) select 2) - ((_bb select 0) select 2)) / 2;
-    private _c = _o modelToWorldVisual _mid;
-    private _s1 = worldToScreen _c;
-    private _s2 = worldToScreen (_c vectorAdd [0, 0, _hh]);
-    if (count _s1 == 2 && count _s2 == 2) then {
-        _layout pushBack [_forEachIndex, _kind, typeOf _o, _dist, _s1 select 0, _s1 select 1, abs ((_s2 select 1) - (_s1 select 1))];
-    } else {
-        _layout pushBack [_forEachIndex, _kind, typeOf _o, _dist, -1, -1, 0];
+    _x params ["_view", "_fov", "_yaw"];
+    [true, _fov, _yaw] call RTGB_fnc_camera;
+    uiSleep 1;
+    private _layout = [];
+    {
+        _x params ["_o", "_kind", "_dist"];
+        private _bb = boundingBoxReal _o;
+        private _mid = ((_bb select 0) vectorAdd (_bb select 1)) vectorMultiply 0.5;
+        private _hh = (((_bb select 1) select 2) - ((_bb select 0) select 2)) / 2;
+        private _c = _o modelToWorldVisual _mid;
+        private _s1 = worldToScreen _c;
+        private _s2 = worldToScreen (_c vectorAdd [0, 0, _hh]);
+        if (count _s1 == 2 && count _s2 == 2) then {
+            _layout pushBack [_forEachIndex, _kind, typeOf _o, _dist, _s1 select 0, _s1 select 1, abs ((_s2 select 1) - (_s1 select 1))];
+        } else {
+            _layout pushBack [_forEachIndex, _kind, typeOf _o, _dist, -1, -1, 0];
+        };
+    } forEach _objs;
+    for "_i" from 0 to (count _layout - 1) step 15 do {
+        ["layout", [_run, _view, _layout select [_i, 15]]] call RTGB_fnc_log;
     };
-} forEach _objs;
-for "_i" from 0 to (count _layout - 1) step 40 do {
-    ["layout", [_run, _layout select [_i, 40]]] call RTGB_fnc_log;
-};
+} forEach _views;
 
+private _failed = 0;
 private _fnc_shot = {
     params ["_name"];
     uiSleep 6;
-    screenshot (_name + ".png");
+    private _ok = screenshot (_name + ".png");
     uiSleep 2;
-    ["shot", [_run, _name]] call RTGB_fnc_log;
+    ["shot", [_run, _name, _ok]] call RTGB_fnc_log;
+    if (!_ok) then {
+        _failed = _failed + 1;
+        hint "Screenshot failed. The Screenshots folder may be full: see the procedure.";
+    };
 };
 
 private _steps = +(RTGB_cfg get "ovdSteps");
@@ -109,18 +121,25 @@ private _maxOvd = _steps select 0;
         private _ovd = _x;
         setObjectViewDistance _ovd;
         call RTGB_fnc_env;
-        { (_x select 0) hideObject false } forEach _objs;
-        [format ["%1_%2_%3_units", _run, _mode, _ovd]] call _fnc_shot;
-        if (_mode == "none" && _ovd == _maxOvd) then {
-            [format ["%1_%2_%3_units2", _run, _mode, _ovd]] call _fnc_shot;
-        };
-        { (_x select 0) hideObject true } forEach _objs;
-        [format ["%1_%2_%3_empty", _run, _mode, _ovd]] call _fnc_shot;
+        {
+            _x params ["_view", "_fov", "_yaw"];
+            [true, _fov, _yaw] call RTGB_fnc_camera;
+            private _base = format ["%1_%2_%3_%4", _run, _view, _mode, _ovd];
+            { (_x select 0) hideObject false } forEach _objs;
+            [_base + "_units"] call _fnc_shot;
+            if (_mode == "none" && _ovd == _maxOvd) then { [_base + "_units2"] call _fnc_shot };
+            { (_x select 0) hideObject true } forEach _objs;
+            [_base + "_empty"] call _fnc_shot;
+        } forEach _views;
     } forEach _steps;
 } forEach ["none", "feature"];
 
 { (_x select 0) setFeatureType 0; deleteVehicle (_x select 0) } forEach _objs;
 false call RTGB_fnc_camera;
-["end", [_run]] call RTGB_fnc_log;
+["end", [_run, _failed]] call RTGB_fnc_log;
 RTGB_busy = false;
-hint format ["Done: %1\nSend the RPT file and the %1_*.png screenshots.", _run];
+if (_failed > 0) then {
+    hint format ["Done: %1, but %2 screenshots failed. Empty the Screenshots folder and run it again.", _run, _failed];
+} else {
+    hint format ["Done: %1\nSend the RPT file and the %1_*.png screenshots.", _run];
+};
