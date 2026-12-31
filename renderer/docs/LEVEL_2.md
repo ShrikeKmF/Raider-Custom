@@ -30,14 +30,14 @@ letter with the group's records, not in this repo.
 
 | # | Package | Size | Done when |
 |---|---|---|---|
-| 13.0 | Permission on file | S | Jono confirmed (1 Jan 2027): it covers level 2 as planned here and does not cover BattlEye. Still to do: keep a copy with the group's records, and confirm it covers 13.7 (direct file reading, shader disassembly) before that package. |
+| 13.0 | Permission on file | S | Jono confirmed (1 Jan 2027): it covers level 2 as planned here and does not cover BattlEye. It also covers 13.7 (direct file reading, shader disassembly). Keep a copy with the group's records. |
 | 13.1 | Engine map for one game build | H | For one pinned build: where the object list, each object's transform, model, LOD choice and animation state are, and where draw preparation starts. Found on a member's own install. Written down as a data file per build (offsets and byte signatures), like `shader_table.json`. No Bohemia code is copied into the repo. |
 | 13.2 | Version module | M | All build-specific code in `src/engine/` behind one interface, wired into `src/safety`: a new `level2` level, an **exact** build match (no `2.20.*` wildcards) plus byte-signature check, and the existing crash marker. Any mismatch or unknown build: level 2 stays off and level 1 carries on. DESIGN.md gets a level 2 section. |
 | 13.3 | Read-only object reader | H | Each frame, at a safe point after simulation and before draw preparation, read the visible-set objects into the scene. Cross-checked against level 1's capture data for a whole session: same objects, positions within 0.1 m. Nothing is written to Arma's memory yet. |
 | 13.4 | Trial: one object type | H | Stop Arma's draw preparation for one type (static map objects first) and draw them from 13.3. Measure the saving. If it saves too little to reach Gate 5, stop here. |
 | 13.5 | All object types | H | Soldiers, vehicles, weapons, particles in turn, each with a one-key fallback to level 1. The package 8 test (crossing soldiers, rotor, recoil) passes. A Creator DLC (encrypted) unit still appears, drawn by Arma. |
 | 13.6 | Objects behind the camera | M | Needs stage 2.3, 2.10, 2.11. Shadows, bounce light and reflections get moving objects outside the view, limited to what Arma's own passes would use (fair-play rule above). |
-| 13.7 | Only if level 1 fell short: direct file reading | H | Only if the capture trial (package 5) or Gate 2 failed. Read ODOL P3D models or disassemble shaders. Only for unencrypted files, and only if 13.0 covers it. |
+| 13.7 | Only if level 1 fell short: direct file reading | H | Only if the capture trial (package 5) or Gate 2 failed. Read ODOL P3D models or disassemble shaders. Only for unencrypted files (covered by 13.0). |
 | 13.8 | Game updates | M | Procedure to map each new build (13.1) before the group moves to it, with a test checklist. |
 
 ## Gate 5 (from the plan)
