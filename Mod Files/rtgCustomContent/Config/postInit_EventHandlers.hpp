@@ -8,6 +8,10 @@ class Extended_PostInit_EventHandlers
     {
         init = "[] spawn { waitUntil {!isNull player}; [player] call rtg_fnc_unconIcon; };";
     };
+    class RTG_Default_Loadouts
+    {
+        init = "[] spawn { waitUntil {!isNil 'cba_settings_ready'}; call rtg_fnc_addLoadouts; };";
+    };
 };
 
 // Runs when each vehicle is initialized

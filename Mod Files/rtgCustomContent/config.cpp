@@ -21,6 +21,7 @@ class CfgPatches {
                 // Vehicles
                 "rtg_BasicSupply",
                 "rtg_wheelsBox",
+                "rtg_ArsenalBox",
                 "rtg_ghosthawk",
                 "rtg_ghosthawk_g",
                 "rtg_ghosthawk_dap",
@@ -107,6 +108,8 @@ class CfgFunctions {
             class finishResupply {};
             class checkPouchUses {};
             class unconIcon {};
+            class spawnCrate {};
+            class addLoadouts {};
         };
     };
 };
