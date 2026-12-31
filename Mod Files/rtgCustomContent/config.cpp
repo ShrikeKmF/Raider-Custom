@@ -30,7 +30,15 @@ class CfgPatches {
                 "rtg_rush_cmd",
                 "rtg_rush_cmd_g",
                 "rtg_rush_aa",
-                "rtg_rush_aa_g"
+                "rtg_rush_aa_g",
+                "rtg_isv",
+                "rtg_isv_g",
+                "rtg_isv_hgc",
+                "rtg_isv_hgc_g",
+                "rtg_isv_hgc5",
+                "rtg_isv_hgc5_g",
+                "rtg_isv_u",
+                "rtg_isv_u_g"
             };
         weapons[] = {};
         magazines[] = {};
@@ -54,6 +62,7 @@ class CfgPatches {
             "ICM_XM7",
             "qav_marshall",
             "MPP_PISTOLS",
+            "m1301_isv",
             "rhsusf_c_weapons",
             "rhs_c_weapons",
             "A3_Data_F",

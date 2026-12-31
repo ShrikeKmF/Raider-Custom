@@ -156,7 +156,7 @@
 				amount = 4; \
 			}; \
 		}; \
-	} \
+	}; \
 	reportOwnPosition = true; \
 	receiveRemoteTargets = true; \
 	reportRemoteTargets = true;
@@ -212,7 +212,7 @@
 				amount = 4; \
 			}; \
 		}; \
-	} \
+	}; \
 	reportOwnPosition = true; \
 	receiveRemoteTargets = true; \
 	reportRemoteTargets = true;
