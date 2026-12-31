@@ -5,8 +5,7 @@
 // 5.56mm
 // Rifle ammo
 // Non Explosive
-class JCA_B_556x45_Ball_Mk318;
-class rtg_556x45 : JCA_B_556x45_Ball_Mk318 
+class rtg_556x45 : B_556x45_Ball 
 {
 	RTG_AMMO_DEFAULTS
     calibre = 0.8; // Pen Multiplyer
@@ -60,7 +59,8 @@ class rtg_50bw : B_50BW_Ball_F
 // .300 Blackout
 // Rifle ammo
 // Non Explosive
-class rtg_300blk : JCA_B_556x45_Ball_Mk318
+class JCA_B_300BLK_Ball;
+class rtg_300blk : JCA_B_300BLK_Ball
 {
 	RTG_AMMO_DEFAULTS
 
@@ -79,8 +79,8 @@ class rtg_300blk : JCA_B_556x45_Ball_Mk318
 // 7.62 NATO
 // Battle Rifle ammo
 // Non Explosive
-class JCA_B_762x51_M993AP;
-class rtg_762_nato : JCA_B_762x51_M993AP 
+class B_762x51_Ball;
+class rtg_762_nato : B_762x51_Ball 
 {
 	RTG_AMMO_DEFAULTS
 };
@@ -88,7 +88,7 @@ class rtg_762_nato : JCA_B_762x51_M993AP
 // .277 Fury
 // Battle Rifle ammo
 // Non Explosive
-class rtg_277 : JCA_B_762x51_M993AP 
+class rtg_277 : B_762x51_Ball 
 {
 	RTG_AMMO_DEFAULTS
 

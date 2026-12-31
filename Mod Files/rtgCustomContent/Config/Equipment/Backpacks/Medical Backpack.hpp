@@ -1,30 +1,29 @@
-﻿class ptv_DeltaPack_Blk;
-class RTG_MedicalBackpack_Black : ptv_DeltaPack_Blk
+﻿// Medical packs on the vanilla carryall (was PTV Delta Pack, which is not in modset V6.1).
+// The RTG medical bag textures only fit the Delta Pack model, so these use the carryall's own colours.
+class B_Carryall_blk;
+class RTG_MedicalBackpack_Black : B_Carryall_blk
 {
-    displayname = "[RTG] Medical Delta Pack (BLK)";
+    scope = 2;
+    displayname = "[RTG] Medical Pack (BLK)";
     maximumLoad = RTG_BACKPACK_LOAD;
     tf_hasLRradio = 0;
-    hiddenSelections[] = {"camo1","camo2","camo3","camo4"};
-    hiddenSelectionsTextures[] = {"\rtgCustomContent\Textures\Equipment\Medical Bag BLK.paa","\ptv_characters\bags\data\ptv_delta_bag_misc_co.paa"};
     class XtdGearInfo { model = "ACEAX_Medical_Pack"; camo = "BLK";};
-}
-
-class RTG_MedicalBackpack_Tan : ptv_DeltaPack_Blk
+};
+class B_Carryall_khk;
+class RTG_MedicalBackpack_Tan : B_Carryall_khk
 {
-    displayname = "[RTG] Medical Delta Pack (TAN)";
+    scope = 2;
+    displayname = "[RTG] Medical Pack (TAN)";
     maximumLoad = RTG_BACKPACK_LOAD;
     tf_hasLRradio = 0;
-    hiddenSelections[] = {"camo1","camo2","camo3","camo4"};
-    hiddenSelectionsTextures[] = {"\rtgCustomContent\Textures\Equipment\Medical Bag Tan.paa","\ptv_characters\bags\data\ptv_delta_bag_misc_co.paa"};
     class XtdGearInfo { model = "ACEAX_Medical_Pack"; camo = "TAN";};
-}
-
-class RTG_MedicalBackpack_OD : ptv_DeltaPack_Blk
+};
+class B_Carryall_oli;
+class RTG_MedicalBackpack_OD : B_Carryall_oli
 {
-    displayname = "[RTG] Medical Delta Pack (OD)";
+    scope = 2;
+    displayname = "[RTG] Medical Pack (OD)";
     maximumLoad = RTG_BACKPACK_LOAD;
     tf_hasLRradio = 0;
-    hiddenSelections[] = {"camo1","camo2","camo3","camo4"};
-    hiddenSelectionsTextures[] = {"\rtgCustomContent\Textures\Equipment\Medical Bag OD.paa","\ptv_characters\bags\data\ptv_delta_bag_misc_co.paa"};
     class XtdGearInfo { model = "ACEAX_Medical_Pack"; camo = "OD";};
-}
+};

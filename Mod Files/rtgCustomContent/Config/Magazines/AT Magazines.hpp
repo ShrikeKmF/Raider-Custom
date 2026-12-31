@@ -19,9 +19,9 @@ class rtg_MRAWS_HE_F : MRAWS_HE_F {
     mass = 45;
 };
 
-// RPG
-class PSRL1_HE_RF;
-class RTG_RPG_HE : PSRL1_HE_RF 
+// RPG: now on the RHS RPG-7 rounds (was Reaction Forces PSRL-1, a CDLC not in the modset)
+class rhs_rpg7_TBG7V_mag;
+class RTG_RPG_HE : rhs_rpg7_TBG7V_mag 
 {
     
     scope = 2;
@@ -31,8 +31,8 @@ class RTG_RPG_HE : PSRL1_HE_RF
     dlc="raiderTactical";
 };
 
-class PSRL1_AT_RF;
-class RTG_RPG_HEAT : PSRL1_AT_RF 
+class rhs_rpg7_PG7VM_mag;
+class RTG_RPG_HEAT : rhs_rpg7_PG7VM_mag 
 {
     
     scope = 2;
@@ -42,8 +42,8 @@ class RTG_RPG_HEAT : PSRL1_AT_RF
     dlc="raiderTactical";
 };
 
-class PSRL1_FRAG_RF;
-class RTG_RPG_Frag : PSRL1_FRAG_RF 
+class rhs_rpg7_OG7V_mag;
+class RTG_RPG_Frag : rhs_rpg7_OG7V_mag 
 {
     
     scope = 2;

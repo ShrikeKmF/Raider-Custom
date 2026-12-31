@@ -108,52 +108,24 @@
         }; \
     }
 
-// Vest armour define for CTRG since it uses vestitem not iteminfo
-#define RTG_VEST_ARMOUR_CTRG \
+// Vest armour define with a named ItemInfo parent.
+// Use when patching another mod's vest: pass the parent its ItemInfo already has (e.g. VestItem),
+// so the patch keeps that mod's model and pouch values and only changes armour and capacity.
+#define RTG_VEST_ARMOUR_ITEMINFO(ITEMINFO_BASE) \
 	armor = 30; \
-	class ItemInfo: VestItem \
+	class ItemInfo: ITEMINFO_BASE \
 	{ \
-	containerClass = "Supply170"; \
-	class HitpointsProtectionInfo \
-	{ \
-	class Neck \
-	{ \
-	HitpointName = "HitNeck"; \
-	armor = 0; \
-	PassThrough = 1.0 \
-	}; \
-	class Arms \
-	{ \
-	HitpointName = "HitArms"; \
-	armor = 0; \
-	PassThrough = 1.0 \
-	}; \
-	class Chest \
-	{ \
-	HitpointName = "HitChest"; \
-	armor = 30; \
-	PassThrough = 0.2 \
-	}; \
-	class Diaphragm \
-	{ \
-	HitpointName = "HitDiaphragm"; \
-	armor = 30; \
-	PassThrough = 0.2 \
-	}; \
-	class Abdomen \
-	{ \
-	hitpointName = "HitAbdomen"; \
-	armor = 30; \
-	passThrough = 0.2 \
-	}; \
-	class Body \
-	{ \
-	hitpointName = "HitBody"; \
-	armor = 30; \
-	passThrough = 0.2 \
-	}; \
-	}; \
-	}
+		containerClass = "Supply170"; \
+		class HitpointsProtectionInfo \
+		{ \
+			class Neck { hitpointName = "HitNeck"; armor = 0; passThrough = 1.0; }; \
+			class Arms { hitpointName = "HitArms"; armor = 0; passThrough = 1.0; }; \
+			class Chest { hitpointName = "HitChest"; armor = 30; passThrough = 0.2; }; \
+			class Diaphragm { hitpointName = "HitDiaphragm"; armor = 30; passThrough = 0.2; }; \
+			class Abdomen { hitpointName = "HitAbdomen"; armor = 30; passThrough = 0.2; }; \
+			class Body { hitpointName = "HitBody"; armor = 30; passThrough = 0.2; }; \
+		}; \
+	};
 
 // Ground Vehicle Gear Set
 #define RTG_Vehicle_Gear \
@@ -164,16 +136,17 @@
 	}; \
 	class TransportBackpacks \
 	{ \
-		
 		TRANSPORT_BACKPACK(rtg_medical_grabpack, 1) \
 		TRANSPORT_BACKPACK(rtg_engineer_grabpack,1) \
 	}; \
 	class TransportWeapons { \
 		TRANSPORT_WEAPON(ACE_csw_staticATCarry, 1) \
 		TRANSPORT_WEAPON(ACE_csw_m3CarryTripod, 1) \
+		TRANSPORT_WEAPON(rtgsst_weap_fim92j, 1) \
 	}; \
 	class TransportMagazines { \
-		TRANSPORT_MAGAZINE(TITAN_AT, 3, 1) \
+		TRANSPORT_MAGAZINE(TITAN_AT, 3) \
+		TRANSPORT_MAGAZINE(rtgsst_fim92j_mag, 2) \
 	}; \
 	class ace_cargo \
 	{ \
@@ -185,7 +158,7 @@
 				amount = 4; \
 			}; \
 		}; \
-	} \
+	}; \
 	reportOwnPosition = true; \
 	receiveRemoteTargets = true; \
 	reportRemoteTargets = true;
@@ -229,8 +202,12 @@
 			count = 1; \
 		}; \
 	}; \
-	class TransportWeapons {}; \
-	class TransportMagazines {}; \
+	class TransportWeapons { \
+		TRANSPORT_WEAPON(rtgsst_weap_fim92j, 1) \
+	}; \
+	class TransportMagazines { \
+		TRANSPORT_MAGAZINE(rtgsst_fim92j_mag, 2) \
+	}; \
 	class ace_cargo \
 	{ \
 		class Cargo \
@@ -241,7 +218,7 @@
 				amount = 4; \
 			}; \
 		}; \
-	} \
+	}; \
 	reportOwnPosition = true; \
 	receiveRemoteTargets = true; \
 	reportRemoteTargets = true;

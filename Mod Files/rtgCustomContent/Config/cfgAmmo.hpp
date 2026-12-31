@@ -17,9 +17,6 @@
     class HLC_300Blackout_Ball;
     class ACE_9x19_Ball;
     class B_45ACP_Ball;
-    class RH_50_AE_Ball;
-    class RH_357mag_ball;
-    class RH_44mag_ball;
     class rhs_ammo_12g_FRAG;
     class rhs_ammo_12g_slug;
     class rhs_ammo_12g_00buckshot_pellet;
@@ -38,5 +35,6 @@
     #include "\rtgCustomContent\Config\Ammo\Pistol Ammo.h"
     #include "\rtgCustomContent\Config\Ammo\Shotgun Ammo.h"
     #include "\rtgCustomContent\Config\Ammo\Extra Ammo.h"
+    #include "\rtgCustomContent\Config\FIM92J\ammo.hpp"
 
 };

@@ -34,7 +34,7 @@
             disabled = 0;
 			
             textureHL = "\rtgEquipment\Textures\Custom Gear (Members)\Faces\tattoo_Fizz.paa";
-            textureHL2 = \rtgEquipment\Textures\Custom Gear (Members)\Faces\tattoo_Fizz.paa";
+            textureHL2 = "\rtgEquipment\Textures\Custom Gear (Members)\Faces\tattoo_Fizz.paa";
         };
     };
 };

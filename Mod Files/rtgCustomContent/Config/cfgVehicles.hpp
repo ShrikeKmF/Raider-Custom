@@ -91,7 +91,6 @@ class CfgVehicles
     class HitLTrack;
     class HitRTrack;
     class ReammoBox;
-    class CTRG_PANEL_Base : ReammoBox{};
 
     // Character
     #include "\rtgCustomContent\Config\Character\CaManBase.hpp"
@@ -99,15 +98,17 @@ class CfgVehicles
 
     // Equipment
     #include "\rtgCustomContent\Config\Equipment\Backpacks\Radio Backpacks.hpp"
-    #include "\rtgCustomContent\Config\Equipment\Backpacks\CRTG Patrol Pack.hpp"
-    #include "\rtgCustomContent\Config\Equipment\Backpacks\CRTG Backpanel.hpp"
     #include "\rtgCustomContent\Config\Equipment\Backpacks\Vehicle Grabbags.hpp"
     #include "\rtgCustomContent\Config\Equipment\Backpacks\Medical Backpack.hpp"
 
+    // Units
+    #include "\rtgCustomContent\Config\Units\units.hpp"
+
     // Vehicle
-    #include "\rtgCustomContent\Config\Vehicles\magpie.hpp"
+    #include "\rtgCustomContent\Config\Vehicles\ghosthawk.hpp"
     #include "\rtgCustomContent\Config\Vehicles\crates.hpp"
     #include "\rtgCustomContent\Config\Vehicles\striker.hpp"
+    #include "\rtgCustomContent\Config\Vehicles\isv.hpp"
 
     // Modules
     #include "\rtgCustomContent\Config\Modules\Editor Modules.hpp"

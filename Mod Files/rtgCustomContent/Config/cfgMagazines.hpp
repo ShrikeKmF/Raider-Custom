@@ -1,8 +1,7 @@
 ﻿class CfgMagazines {
-    class ptv_30Rnd_556x45_L5awmc_pull;
+    class rhs_mag_30Rnd_556x45_M855A1_PMAG;
     class ACE_20Rnd_762x51_M118LR_Mag;
     class 200Rnd_556x45_Box_Tracer_F;
-    class ptv_40rnd_556x45_Pmag;
 
     // Equipment Magazines
     #include "\rtgCustomContent\Config\Magazines\Medical Magazines.hpp"
@@ -17,4 +16,5 @@
     #include "\rtgCustomContent\Config\Magazines\Misc Magazines.hpp"
     #include "\rtgCustomContent\Config\Magazines\Pistol Magazines.hpp"
     #include "\rtgCustomContent\Config\Magazines\Shotgun Magazines.hpp"
+    #include "\rtgCustomContent\Config\FIM92J\magazines.hpp"
 };

@@ -9,7 +9,7 @@
 
     class Raider_Tactical_F
     {
-        displayName = "[RTG] Vehicles";
+        displayName = "[RTG] Raider Tactical Group";
         priority = 0;
         side = WEST;
         scope = 2;

@@ -1,64 +1,67 @@
-﻿class Aegis_NV_G_Armband_Blu_F: NVGoggles
+﻿// RTG purple armbands, retextures of Jedi's Simple Armbands (2778578325). NVG slot.
+class Armband_Red_NVG;
+class Armband_Red_medium_NVG;
+class Armband_Red_medium2_NVG;
+class Armband_Red_large_NVG;
+class Armband_Red_XL_NVG;
+class Armband_Red_XL2_NVG;
+class rtg_Armband_Purple_NVG: Armband_Red_NVG
 {
+    scope = 2;
+    scopeArsenal = 2;
+    author = "Raider Tactical Group";
+    dlc = "raiderTactical";
+    displayName = "[RTG] Armband (NVG slot)";
+    picture = "\rtgCustomContent\Textures\Equipment\RTG Armband Purple UI.paa";
+    hiddenSelectionsTextures[] = {"\rtgCustomContent\Textures\Equipment\RTG Armband Purple.paa"};
 };
-
-class rtg_NV_RTG_Armband_F : Aegis_NV_G_Armband_Blu_F
+class rtg_Armband_Purple_medium_NVG: Armband_Red_medium_NVG
 {
-	scope = 2;
-	author = "Shrike";
-    displayName = "[RTG] Armband";
-    hiddenSelectionsTextures[] = 
-    {
-        "\rtgCustomContent\Textures\Equipment\Armband Purple.paa"
-    };
-    class ItemInfo: ItemInfo
-    {
-        hiddenSelectionsTextures[] = 
-        {
-            "\rtgCustomContent\Textures\Equipment\Armband Purple.paa"
-        };
-    };
-
-    class XtdGearInfo
-    {
-        model = "ACEAX_Armband";
-        size = "large";
-    };
-}
-
-class Aegis_NV_G_Armband_Blu_Alt_F: Aegis_NV_G_Armband_Blu_F
-{
-    author = $STR_A3_A_Jamie;
-    displayName = $STR_A3_A_CfgGlasses_G_Armband_BLU_alt_F0;
-    model = "\A3_Aegis\Characters_F_Aegis\Facewear\G_Armband_alt.p3d";
-    picture = "\A3_Aegis\Characters_F_Aegis\Facewear\Data\UI\icon_Aegis_G_Armband_BLU_F_CA.paa";
-    class ItemInfo: ItemInfo
-    {
-        uniformModel = "\A3_Aegis\Characters_F_Aegis\Facewear\G_Armband_alt.p3d";
-        modelOff = "\A3_Aegis\Characters_F_Aegis\Facewear\G_Armband_alt.p3d";
-        mass = 2;
-    };
+    scope = 2;
+    scopeArsenal = 2;
+    author = "Raider Tactical Group";
+    dlc = "raiderTactical";
+    displayName = "[RTG] Armband (Medium) (NVG slot)";
+    picture = "\rtgCustomContent\Textures\Equipment\RTG Armband Purple UI.paa";
+    hiddenSelectionsTextures[] = {"\rtgCustomContent\Textures\Equipment\RTG Armband Purple.paa"};
 };
-class rtg_NV_RTG_Armband_alt_F : Aegis_NV_G_Armband_Blu_alt_F
+class rtg_Armband_Purple_medium2_NVG: Armband_Red_medium2_NVG
 {
-	scope = 2;
-	author = "Shrike";
-    displayName = "[RTG] Armband (Alt)";
-    hiddenSelectionsTextures[] = 
-    {
-        "\rtgCustomContent\Textures\Equipment\Armband Purple.paa"
-    };
-    class ItemInfo: ItemInfo
-    {
-        hiddenSelectionsTextures[] = 
-        {
-            "\rtgCustomContent\Textures\Equipment\Armband Purple.paa"
-        };
-    };
-
-    class XtdGearInfo
-    {
-        model = "ACEAX_Armband";
-        size =   "small";
-    };
-}
+    scope = 2;
+    scopeArsenal = 2;
+    author = "Raider Tactical Group";
+    dlc = "raiderTactical";
+    displayName = "[RTG] Armband (Medium 2) (NVG slot)";
+    picture = "\rtgCustomContent\Textures\Equipment\RTG Armband Purple UI.paa";
+    hiddenSelectionsTextures[] = {"\rtgCustomContent\Textures\Equipment\RTG Armband Purple.paa"};
+};
+class rtg_Armband_Purple_large_NVG: Armband_Red_large_NVG
+{
+    scope = 2;
+    scopeArsenal = 2;
+    author = "Raider Tactical Group";
+    dlc = "raiderTactical";
+    displayName = "[RTG] Armband (Large) (NVG slot)";
+    picture = "\rtgCustomContent\Textures\Equipment\RTG Armband Purple UI.paa";
+    hiddenSelectionsTextures[] = {"\rtgCustomContent\Textures\Equipment\RTG Armband Purple.paa"};
+};
+class rtg_Armband_Purple_XL_NVG: Armband_Red_XL_NVG
+{
+    scope = 2;
+    scopeArsenal = 2;
+    author = "Raider Tactical Group";
+    dlc = "raiderTactical";
+    displayName = "[RTG] Armband (XL) (NVG slot)";
+    picture = "\rtgCustomContent\Textures\Equipment\RTG Armband Purple UI.paa";
+    hiddenSelectionsTextures[] = {"\rtgCustomContent\Textures\Equipment\RTG Armband Purple.paa"};
+};
+class rtg_Armband_Purple_XL2_NVG: Armband_Red_XL2_NVG
+{
+    scope = 2;
+    scopeArsenal = 2;
+    author = "Raider Tactical Group";
+    dlc = "raiderTactical";
+    displayName = "[RTG] Armband (XL 2) (NVG slot)";
+    picture = "\rtgCustomContent\Textures\Equipment\RTG Armband Purple UI.paa";
+    hiddenSelectionsTextures[] = {"\rtgCustomContent\Textures\Equipment\RTG Armband Purple.paa"};
+};

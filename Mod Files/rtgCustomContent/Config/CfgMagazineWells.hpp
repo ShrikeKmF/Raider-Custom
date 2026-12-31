@@ -21,6 +21,20 @@ class CfgMagazineWells
 		};
 	};
 
+	class JCA_SCAR_762x51 {
+		RTG_Magazines[] =
+		{
+			"rtg_20Rnd_68x51"
+		};
+	};
+
+	class CBA_762x51_AR10 {
+		RTG_Magazines[] =
+		{
+			"rtg_20Rnd_68x51"
+		};
+	};
+
 	class CBA_762x51_SCAR 
 	{
 		RTG_Magazines[] =
@@ -29,7 +43,8 @@ class CfgMagazineWells
 		};
 	};
 
-	class Aegis_SR25_762x51 {
+	// SR-25: JCA and MSS
+	class JCA_SR_762x51 {
 		RTG_Magazines[] =
 		{
 			"rtg_20Rnd_68x51"
@@ -43,20 +58,6 @@ class CfgMagazineWells
 		};
 	};
 	
-	class SLR_762x51 {
-		RTG_Magazines[] =
-		{
-			"rtg_20Rnd_68x51_slr"
-		};
-	};
-
-	class Aegis_FNMAG {
-		RTG_Magazines[] =
-		{
-			"rtg_100Rnd_68x51"
-		};
-	}
-
 	class Negev_762x51 {
 		RTG_Magazines[] =
 		{
@@ -146,14 +147,6 @@ class CfgMagazineWells
 		};
 	};
 
-	class Atlas_FAMAS_556x54 {
-		RTG_Magazines[] =
-		{
-			"rtg_30rnd_556_45",
-			"rtg_50rnd_556"
-		};
-	};
-
 	class AUG_556x45 {
 		RTG_Magazines[] =
 		{
@@ -205,6 +198,20 @@ class CfgMagazineWells
 	class CBA_65x39_Mk200 {
 		RTG_Magazines[] = {
 			"rtg_200Rnd_65x35"
+		};
+	};
+
+	// 5.7 FN
+	class CBA_57x28_FN57 {
+		RTG_Magazines[] =
+		{
+			"rtg_fn57_20Rnd"
+		};
+	};
+	class CBA_57x28_FN57_Mk3 {
+		RTG_Magazines[] =
+		{
+			"rtg_fn57_20Rnd"
 		};
 	};
 
