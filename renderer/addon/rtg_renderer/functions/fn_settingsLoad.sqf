@@ -3,7 +3,7 @@
 
     Rows: renderer on/off, show the new image (F11 in game switches it), quality, probe only,
     cut-over, then the state line and the buttons (status, capture trial, build map cache, close).
-    A setting forced by the server (RTG_renderer_forced) is shown but greyed out.
+    A setting forced by the server (fn_forced.sqf) is shown but greyed out.
 */
 params ["_display"];
 
@@ -51,7 +51,7 @@ private _line = 1;
     _line = _line + 1;
 } forEach [
     ["enabled", "Renderer on", "Off: Arma's own renderer only, as if the mod were not loaded."],
-    ["newImage", "Show the new image (F11 switches in game)", "Switch between Arma's image and the new renderer's image."],
+    ["newImage", "Start with the new image shown (F11 switches in game)", "What is shown when a mission starts. F11 switches between Arma's image and the new renderer's image at any time."],
     ["probeOnly", "Probe mode: measure only, change nothing", "Records draw counts, timings and shaders for testing."],
     ["cutOver", "Cut-over: Arma stops drawing what the new renderer draws", "Lowers Arma's object view distance. Your own value is saved and restored."]
 ];

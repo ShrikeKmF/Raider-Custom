@@ -5,6 +5,7 @@
 #include "core/log.h"
 #include "hook/hooks.h"
 #include <windows.h>
+#include <process.h>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -30,7 +31,9 @@ std::mutex g_lock;
 std::condition_variable g_wake;       // workers: a job was queued, or stop
 std::condition_variable g_finished;   // waiters: some counter reached zero
 std::deque<Job> g_queue[kPriorities];
-std::vector<std::thread> g_workers;
+// Thread handles, not std::thread objects: a global std::thread that is still joinable when the process
+// exits ends the process in its destructor. A handle left open at exit costs nothing.
+std::vector<HANDLE> g_workers;
 bool g_stopping = false;
 std::atomic<unsigned> g_workerCount{0};
 
@@ -61,7 +64,8 @@ void execute(Job& job) {
     }
 }
 
-void workerMain(unsigned index) {
+unsigned __stdcall workerMain(void* indexValue) {
+    const unsigned index = static_cast<unsigned>(reinterpret_cast<uintptr_t>(indexValue));
     wchar_t name[32];
     swprintf_s(name, L"rtg job %u", index);
     SetThreadDescription(GetCurrentThread(), name);
@@ -73,7 +77,7 @@ void workerMain(unsigned index) {
         {
             std::unique_lock<std::mutex> lock(g_lock);
             g_wake.wait(lock, [&] { return g_stopping || popLocked(job, kPriorities - 1); });
-            if (!job.fn) return;   // stopping and nothing was taken
+            if (!job.fn) return 0;   // stopping and nothing was taken
         }
         execute(job);
     }
@@ -89,13 +93,16 @@ void start(unsigned workers) {
     }
     g_stopping = false;
     g_workers.reserve(workers);
-    for (unsigned i = 0; i < workers; ++i) g_workers.emplace_back(workerMain, i);
-    g_workerCount.store(workers, std::memory_order_release);
-    RTG_LOGI("jobs", "%u workers on %u logical cores", workers, std::thread::hardware_concurrency());
+    for (unsigned i = 0; i < workers; ++i) {
+        const uintptr_t handle = _beginthreadex(nullptr, 0, &workerMain, reinterpret_cast<void*>(static_cast<uintptr_t>(i)), 0, nullptr);
+        if (handle) g_workers.push_back(reinterpret_cast<HANDLE>(handle));
+    }
+    g_workerCount.store(static_cast<unsigned>(g_workers.size()), std::memory_order_release);
+    RTG_LOGI("jobs", "%u workers on %u logical cores", static_cast<unsigned>(g_workers.size()), std::thread::hardware_concurrency());
 }
 
 void stop() {
-    std::vector<std::thread> workers;
+    std::vector<HANDLE> workers;
     {
         std::lock_guard<std::mutex> guard(g_lock);
         g_stopping = true;
@@ -103,7 +110,10 @@ void stop() {
         g_workerCount.store(0, std::memory_order_release);
     }
     g_wake.notify_all();
-    for (std::thread& t : workers) t.join();
+    for (HANDLE t : workers) {
+        WaitForSingleObject(t, INFINITE);
+        CloseHandle(t);
+    }
     // Jobs still queued run here so no counter is left waiting for ever.
     for (;;) {
         Job job;

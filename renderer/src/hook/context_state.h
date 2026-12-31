@@ -34,6 +34,7 @@ struct ContextState {
     ID3D11DeviceContext* context = nullptr;
     std::atomic<bool> ours{false};          // belongs to Arma's device (not to an overlay or a device of ours)
     bool deferred = false;
+    uint32_t epoch = 0;                     // hooks.cpp: which install of the hooks last read this context's state
     uint32_t drawIndex = 0;                 // draws issued on this context since Present (immediate) or since Finish (deferred)
     ActiveMap maps[16];
     uint32_t mapCount = 0;

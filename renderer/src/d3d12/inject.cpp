@@ -15,6 +15,7 @@
 #include "d3d12/interop.h"
 #include "d3d12/shell_internal.h"
 #include "capture/frame_data.h"
+#include "capture/recorder.h"
 #include "core/config.h"
 #include "core/log.h"
 #include "cutover/policy.h"
@@ -242,11 +243,15 @@ struct SavedState {
 
 void releaseInjectObjects() {
     g_objects.reset();
+    // A later init (next mission) starts from nothing, on what may be another device.
+    g_lastRefusal = nullptr;
+    g_loggedAccepted = false;
 }
 
 bool injectBody(ID3D11DeviceContext* ctx, uint64_t recordingFrame, PassKind next) {
-    // Off unless the player's settings and the cut-over owner both say so.
-    if (!settings().enabled || !settings().newImage || !settings().cutOver || !cutover::enabled()) return false;
+    // Off unless the player's settings and the cut-over owner both say so. Standing down is not a
+    // refusal: nothing is counted or logged (F11 on the original image is the player's choice).
+    if (!settings().enabled || !runtimeFlags().newImage.load() || !settings().cutOver || !cutover::enabled()) return false;
     if (ctx->GetType() != D3D11_DEVICE_CONTEXT_IMMEDIATE) return refuse("called on a deferred context");
     ComPtr<ID3D11DeviceContext4> ctx4;
     if (FAILED(ctx->QueryInterface(IID_PPV_ARGS(&ctx4)))) return refuse("this Windows has no shared fences on Direct3D 11");
@@ -276,6 +281,8 @@ bool injectBody(ID3D11DeviceContext* ctx, uint64_t recordingFrame, PassKind next
     rtv->GetResource(&colorResource);
     ComPtr<ID3D11Texture2D> colorTexture;
     if (!colorResource || FAILED(colorResource.As(&colorTexture))) return refuse("Arma's colour target is not a 2D texture");
+    // Picture-in-picture and reflection targets are Arma's own business.
+    if (!capture::isMainViewTarget(colorResource.Get())) return refuse("Arma's colour target at this point is not the main view");
     D3D11_TEXTURE2D_DESC td = {};
     colorTexture->GetDesc(&td);
 

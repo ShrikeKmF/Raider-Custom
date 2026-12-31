@@ -11,8 +11,20 @@ private _s = RTG_scan;
 private _deadline = diag_tickTime + (_s get "budget");
 private _stateOnly = _s get "stateOnly";
 
-// Sends what has been collected for "mapBatch". False when the DLL reported an error.
+// Sends what has been collected for "mapBatch". False when the DLL reported an error, or when a model
+// in the batch is encrypted content (then nothing is sent and RTG_mapEncrypted is set).
+// Model paths met for the first time are put to the DLL's check first ("mapCheck").
 private _flush = {
+    private _new = _s get "newModels";
+    if (count _new > 0) then {
+        private _verdict = "rtg_renderer" callExtension ["mapCheck", _new];
+        _s set ["newModels", []];
+        if ((_verdict select 0) != "ok") then {
+            RTG_mapEncrypted = true;
+            _s set ["verdict", _verdict select 0];
+        };
+    };
+    if (RTG_mapEncrypted) exitWith {false};
     private _batch = _s get "batch";
     if (count _batch == 0) exitWith {true};
     private _result = "rtg_renderer" callExtension ["mapBatch", _batch];
@@ -85,7 +97,12 @@ while {(_units == 0 || {diag_tickTime < _deadline}) && !_failed} do {
                 private _pz = (_p select 2) toFixed 3;
                 private _state = ([0, 1] select (isObjectHidden _object)) + ([0, 2] select (damage _object >= 1));
                 if (!_stateOnly) then {
-                    if (!RTG_mapEncrypted && {_model call RTG_fnc_isEncrypted}) then {RTG_mapEncrypted = true};
+                    if !(_model in RTG_modelSeen) then {
+                        RTG_modelSeen set [_model, true];
+                        (_s get "newModels") pushBack _model;
+                        // A full list is checked at once, so the check never waits for a whole batch.
+                        if (count (_s get "newModels") >= 40 && {!(call _flush)}) then {_failed = true};
+                    };
                     private _dir = vectorDir _object;
                     private _up = vectorUp _object;
                     (_s get "batch") pushBack [_model, _px, _py, _pz, _dir select 0, _dir select 1, _dir select 2,
@@ -136,7 +153,8 @@ while {(_units == 0 || {diag_tickTime < _deadline}) && !_failed} do {
         RTG_placed = [];
         {
             private _model = (getModelInfo _x) select 1;
-            if (_model != "" && {!(_model call RTG_fnc_isEncrypted)}) then {
+            // Encrypted models among them are dropped by the DLL (it checks every path it is sent).
+            if (_model != "") then {
                 private _p = getPosWorld _x;
                 private _entry = [_model, (_p select 0) toFixed 3, (_p select 1) toFixed 3, (_p select 2) toFixed 3];
                 RTG_placed pushBack [_x, _entry];
@@ -156,13 +174,17 @@ while {(_units == 0 || {diag_tickTime < _deadline}) && !_failed} do {
             round (diag_tickTime - (_s get "started")), ["", " (state sweep)"] select _stateOnly];
         if (!_stateOnly) then {systemChat format ["RTG renderer: map scan finished (%1 objects).", _s get "sent"]};
         RTG_scan = nil;
-        if (RTG_mapEncrypted) then {
-            RTG_active = false;
-            ["set", ["enabled", "0"]] call RTG_fnc_ext;
-            ["restore"] call RTG_fnc_ovd;
-            systemChat "RTG renderer is off: this map uses encrypted DLC content, which is never captured.";
-        };
     };
+};
+
+if (RTG_mapEncrypted) exitWith {
+    // Off for the rest of this game session ("mapOff" is not saved to the settings file).
+    RTG_scan = nil;
+    RTG_active = false;
+    ["restore"] call RTG_fnc_ovd;
+    ["mapOff", [_s getOrDefault ["verdict", "encrypted"]]] call RTG_fnc_ext;
+    systemChat "RTG renderer is off until you restart the game: this map uses encrypted DLC content, which is never captured.";
+    diag_log text format ["[RTG renderer] map scan stopped: map check answered '%1'", _s getOrDefault ["verdict", ""]];
 };
 
 if (_failed) then {

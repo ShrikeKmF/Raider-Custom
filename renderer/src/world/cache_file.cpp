@@ -65,6 +65,22 @@ std::string narrow(const std::wstring& wide) {
     return s;
 }
 
+std::string logName(const std::wstring& path) {
+    static const std::wstring kRoot = L"rtg_renderer";
+    size_t start = std::wstring::npos;
+    for (size_t at = path.find(kRoot); at != std::wstring::npos; at = path.find(kRoot, at + 1)) {
+        const size_t after = at + kRoot.size();
+        const bool wholeName = (at == 0 || path[at - 1] == L'\\' || path[at - 1] == L'/') &&
+                               after < path.size() && (path[after] == L'\\' || path[after] == L'/');
+        if (wholeName) start = after + 1;   // the last such folder wins
+    }
+    if (start == std::wstring::npos) {
+        const size_t slash = path.find_last_of(L"\\/");
+        start = slash == std::wstring::npos ? 0 : slash + 1;
+    }
+    return narrow(path.substr(start));
+}
+
 bool ensureFolder(const std::wstring& folder) {
     if (folder.empty()) return false;
     const DWORD attr = GetFileAttributesW(folder.c_str());
@@ -81,6 +97,10 @@ bool exists(const std::wstring& path) {
     return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) == 0;
 }
 
+bool remove(const std::wstring& path) {
+    return DeleteFileW(path.c_str()) != 0 || GetLastError() == ERROR_FILE_NOT_FOUND;
+}
+
 bool writeAtomic(const std::wstring& path, uint32_t magic, uint32_t formatVersion, const std::vector<uint8_t>& payload) {
     // The temp name carries the thread id so two workers writing different files never collide,
     // and two writing the same file each rename a complete one.
@@ -94,20 +114,20 @@ bool writeAtomic(const std::wstring& path, uint32_t magic, uint32_t formatVersio
         FileHandle f;
         f.h = CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (!f.valid()) {
-            RTG_LOGW("cache", "cannot create %ls (error %lu)", temp.c_str(), GetLastError());
+            RTG_LOGW("cache", "cannot create %s (error %lu)", logName(temp).c_str(), GetLastError());
             return false;
         }
         const bool written = writeAll(f.h, reinterpret_cast<const uint8_t*>(&header), sizeof(header)) &&
                              writeAll(f.h, payload.data(), payload.size()) && FlushFileBuffers(f.h);
         if (!written) {
-            RTG_LOGW("cache", "write failed for %ls (error %lu)", temp.c_str(), GetLastError());
+            RTG_LOGW("cache", "write failed for %s (error %lu)", logName(temp).c_str(), GetLastError());
             f.close();
             DeleteFileW(temp.c_str());
             return false;
         }
     }
     if (!MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        RTG_LOGW("cache", "rename to %ls failed (error %lu)", path.c_str(), GetLastError());
+        RTG_LOGW("cache", "rename to %s failed (error %lu)", logName(path).c_str(), GetLastError());
         DeleteFileW(temp.c_str());
         return false;
     }
@@ -124,16 +144,16 @@ bool read(const std::wstring& path, uint32_t magic, uint32_t formatVersion, std:
     Header header;
     if (!readAll(f.h, reinterpret_cast<uint8_t*>(&header), sizeof(header))) return false;
     if (header.magic != magic || header.formatVersion != formatVersion) {
-        RTG_LOGI("cache", "%ls: other format (version %u, want %u), ignored", path.c_str(), header.formatVersion, formatVersion);
+        RTG_LOGI("cache", "%s: other format (version %u, want %u), ignored", logName(path).c_str(), header.formatVersion, formatVersion);
         return false;
     }
     if (header.payloadSize != static_cast<uint64_t>(size.QuadPart) - sizeof(Header)) {
-        RTG_LOGW("cache", "%ls: size does not match its header, ignored", path.c_str());
+        RTG_LOGW("cache", "%s: size does not match its header, ignored", logName(path).c_str());
         return false;
     }
     payload.resize(static_cast<size_t>(header.payloadSize));
     if (!readAll(f.h, payload.data(), payload.size()) || hash64(payload.data(), payload.size()) != header.payloadHash) {
-        RTG_LOGW("cache", "%ls: checksum wrong, ignored", path.c_str());
+        RTG_LOGW("cache", "%s: checksum wrong, ignored", logName(path).c_str());
         payload.clear();
         return false;
     }

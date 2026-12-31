@@ -106,6 +106,8 @@ struct AssetCache::Impl {
     // A model bound a second time keeps its first entry alive here, because meshesForModel() and
     // model() hand out plain pointers.
     std::vector<std::unique_ptr<ModelEntry>> retired;
+    std::vector<std::unique_ptr<MeshData>> retiredMeshes;        // purged as encrypted while possibly in use
+    std::vector<std::unique_ptr<TextureData>> retiredTextures;
     std::deque<std::string> pending;
     std::unordered_set<std::string> pendingSet, failed;
     size_t refusedEncrypted = 0;
@@ -133,6 +135,64 @@ struct AssetCache::Impl {
         dropPendingLocked(path);
         failed.erase(path);
         indexDirty = true;
+    }
+
+    // Models whose path is on the encrypted-content blocklist (a prefix added after they were cached)
+    // are removed, together with the mesh and texture files only they use. Returns how many models went;
+    // files to delete are appended to doomed (deleted by the caller, outside the lock).
+    // Textures have no path of their own: a texture is judged by the models that use it.
+    size_t purgeEncryptedLocked(std::vector<std::wstring>& doomed) {
+        std::unordered_set<uint64_t> blockedMeshes, blockedMaterials, keptMeshes, keptMaterials;
+        size_t dropped = 0;
+        for (auto it = models.begin(); it != models.end();) {
+            const bool blocked = isEncryptedModelPath(it->first);
+            for (const ModelPiece& p : it->second->record.pieces) {
+                (blocked ? blockedMeshes : keptMeshes).insert(p.mesh);
+                (blocked ? blockedMaterials : keptMaterials).insert(p.material);
+            }
+            if (blocked) {
+                retired.push_back(std::move(it->second));   // pointers to it may be out; nothing looks it up again
+                it = models.erase(it);
+                ++dropped;
+            } else {
+                ++it;
+            }
+        }
+        if (dropped == 0) return 0;
+        std::unordered_set<uint64_t> blockedTextures, keptTextures;
+        for (const auto& kv : materials) {
+            const bool kept = keptMaterials.count(kv.first) != 0;
+            if (!kept && !blockedMaterials.count(kv.first)) continue;
+            for (TextureKey t : kv.second->textures) {
+                if (t != 0) (kept ? keptTextures : blockedTextures).insert(t);
+            }
+        }
+        for (uint64_t key : blockedMeshes) {
+            if (key == 0 || keptMeshes.count(key)) continue;
+            if (meshOnDisk.erase(key)) doomed.push_back(keyFile(folder, L'm', key));
+            meshDirty.erase(key);
+            const auto loaded = meshes.find(key);
+            if (loaded != meshes.end()) {
+                // A worker may be reading it this instant: taken out of use, freed with the cache.
+                retiredMeshes.push_back(std::move(loaded->second));
+                meshes.erase(loaded);
+            }
+        }
+        for (uint64_t key : blockedTextures) {
+            if (keptTextures.count(key)) continue;
+            if (textureOnDisk.erase(key)) doomed.push_back(keyFile(folder, L't', key));
+            textureDirty.erase(key);
+            const auto loaded = textures.find(key);
+            if (loaded != textures.end()) {
+                retiredTextures.push_back(std::move(loaded->second));
+                textures.erase(loaded);
+            }
+        }
+        for (uint64_t key : blockedMaterials) {
+            if (!keptMaterials.count(key)) materials.erase(key);
+        }
+        indexDirty = true;
+        return dropped;
     }
 
     bool loadIndex() {
@@ -259,8 +319,8 @@ struct AssetCache::Impl {
             std::unique_lock lock(mu);
             indexDirty = true;   // try again at the next flush
         }
-        RTG_LOGI("assets", "flushed %zu meshes, %zu textures (%.1f MB) to %ls", meshDone.size(), textureDone.size(),
-                 static_cast<double>(written) / 1048576.0, dir.c_str());
+        RTG_LOGI("assets", "flushed %zu meshes, %zu textures (%.1f MB) to %s", meshDone.size(), textureDone.size(),
+                 static_cast<double>(written) / 1048576.0, cachefile::logName(dir).c_str());
     }
 };
 
@@ -276,7 +336,7 @@ bool AssetCache::open(const std::wstring& folder) {
     std::wstring dir = folder;
     while (!dir.empty() && (dir.back() == L'\\' || dir.back() == L'/')) dir.pop_back();
     if (!cachefile::ensureFolder(dir)) {
-        RTG_LOGW("assets", "cannot create %ls: captured assets will not be kept", dir.c_str());
+        RTG_LOGW("assets", "cannot create %s: captured assets will not be kept", cachefile::logName(dir).c_str());
         return false;
     }
     // <profile>/rtg_renderer/cache/assets -> <profile>/rtg_renderer/ebo_blocklist.txt
@@ -288,18 +348,25 @@ bool AssetCache::open(const std::wstring& folder) {
     }
     loadEncryptedBlocklist(base + L"\\ebo_blocklist.txt");
 
-    std::unique_lock lock(impl_->mu);
-    if (impl_->folder == dir) return true;   // a second mission in the same session
-    impl_->folder = dir;
-    const bool hadIndex = impl_->loadIndex();
-    // Anything cached before a prefix was added to the blocklist is dropped from use.
-    size_t dropped = 0;
-    for (auto it = impl_->models.begin(); it != impl_->models.end();) {
-        if (isEncryptedModelPath(it->first)) { it = impl_->models.erase(it); ++dropped; impl_->indexDirty = true; }
-        else ++it;
+    std::vector<std::wstring> doomed;
+    {
+        std::unique_lock lock(impl_->mu);
+        const bool sameFolder = impl_->folder == dir;   // a second mission in the same session
+        bool hadIndex = true;
+        if (!sameFolder) {
+            impl_->folder = dir;
+            hadIndex = impl_->loadIndex();
+        }
+        // The blocklist file is read again at every open, so the purge runs at every open too.
+        const size_t dropped = impl_->purgeEncryptedLocked(doomed);
+        if (!sameFolder || dropped > 0) {
+            RTG_LOGI("assets", "%s: %s, %zu models, %zu meshes, %zu textures; %zu models dropped as encrypted, %zu files deleted",
+                     cachefile::logName(dir).c_str(), hadIndex ? "index loaded" : "new cache", impl_->models.size(),
+                     impl_->meshOnDisk.size(), impl_->textureOnDisk.size(), dropped, doomed.size());
+        }
     }
-    RTG_LOGI("assets", "%ls: %s, %zu models, %zu meshes, %zu textures, %zu dropped as encrypted", dir.c_str(),
-             hadIndex ? "index loaded" : "new cache", impl_->models.size(), impl_->meshOnDisk.size(), impl_->textureOnDisk.size(), dropped);
+    for (const std::wstring& file : doomed) cachefile::remove(file);
+    if (!doomed.empty()) flush();   // the index must stop naming the deleted files
     return true;
 }
 

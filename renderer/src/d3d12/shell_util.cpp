@@ -1,5 +1,6 @@
 #include "d3d12/shell_util.h"
 #include "core/log.h"
+#include "safety/safety.h"
 #include <windows.h>
 #include <cstdio>
 #include <mutex>
@@ -33,7 +34,8 @@ std::vector<uint8_t> loadShaderBlob(const char* name) {
     std::vector<uint8_t> bytes;
     FILE* f = nullptr;
     if (_wfopen_s(&f, path.c_str(), L"rb") != 0 || !f) {
-        RTG_LOGE("shell", "shader %s.cso not found next to the DLL (shaders\\)", name);
+        RTG_LOGE("shell", "shader file shaders\\%s.cso is missing from the folder the DLL is in; the mod is incomplete", name);
+        safety::trip(safety::OffReason::D3D12Unavailable, "a shader file is missing from the shaders folder next to the DLL");
         return bytes;
     }
     fseek(f, 0, SEEK_END);
@@ -44,7 +46,10 @@ std::vector<uint8_t> loadShaderBlob(const char* name) {
         if (fread(bytes.data(), 1, bytes.size(), f) != bytes.size()) bytes.clear();
     }
     fclose(f);
-    if (bytes.empty()) RTG_LOGE("shell", "shader %s.cso could not be read", name);
+    if (bytes.empty()) {
+        RTG_LOGE("shell", "shader file shaders\\%s.cso is empty or could not be read", name);
+        safety::trip(safety::OffReason::D3D12Unavailable, "a shader file in the shaders folder next to the DLL could not be read");
+    }
     return bytes;
 }
 

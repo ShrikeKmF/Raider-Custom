@@ -15,6 +15,11 @@ bool writeAtomic(const std::wstring& path, uint32_t magic, uint32_t formatVersio
 // Reads and checks a file. False if missing, wrong magic/version, short, or the checksum is wrong.
 bool read(const std::wstring& path, uint32_t magic, uint32_t formatVersion, std::vector<uint8_t>& payload);
 bool exists(const std::wstring& path);
+bool remove(const std::wstring& path);
+
+// For log lines: the path below the rtg_renderer folder ("cache\\Altis_....mapdb"), or just the file
+// name when the path is somewhere else. Absolute paths and the profile name never go into the log.
+std::string logName(const std::wstring& path);
 
 std::wstring widen(const std::string& utf8);
 std::string narrow(const std::wstring& wide);

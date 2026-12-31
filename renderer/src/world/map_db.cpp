@@ -14,6 +14,7 @@
 #include <mutex>
 #include <shared_mutex>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace rtg {
 namespace {
@@ -131,6 +132,8 @@ struct MapDb::Impl {
     TerrainInfo terrainPending;
     std::vector<uint8_t> terrainSeen;     // one flag per sample: chunks may arrive twice or out of order
     uint64_t terrainSeenCount = 0;
+    std::unordered_set<std::string> blockedModels;   // model paths refused as encrypted content
+    size_t encryptedDropped = 0;
     bool scanDone = false;
     bool fromCache = false;
     std::atomic<bool> saveQueued{false};
@@ -139,6 +142,7 @@ struct MapDb::Impl {
         objects.clear(); models.clear(); modelIndex.clear(); byArmaId.clear(); grid.clear();
         changeBase = 0; changeLog.clear(); counter.store(0);
         terrain.reset(); terrainPending = {}; terrainSeen = {}; terrainSeenCount = 0;
+        blockedModels.clear(); encryptedDropped = 0;
         scanDone = false; fromCache = false;
     }
     void noteChangeLocked(uint32_t id) {
@@ -160,6 +164,12 @@ struct MapDb::Impl {
     // (scan tiles overlap, so SQF sends some objects twice).
     uint32_t insertLocked(const MapObject& o, uint32_t extraFlags) {
         const std::string path = normaliseModelPath(o.modelPath);
+        // Objects of encrypted addons are not stored at all (so never cached either). The answer is
+        // remembered per model path: a map has millions of objects and a few thousand models.
+        if (modelIndex.find(path) == modelIndex.end()) {
+            if (blockedModels.count(path)) { ++encryptedDropped; return UINT32_MAX; }
+            if (isEncryptedModelPath(path)) { blockedModels.insert(path); ++encryptedDropped; return UINT32_MAX; }
+        }
         const uint64_t armaId = makeArmaId(path, o.pos);
         if (byArmaId.find(armaId) != byArmaId.end()) return UINT32_MAX;
         Rec r;
@@ -248,7 +258,7 @@ struct MapDb::Impl {
         if (!cachefile::ensureFolder(path.substr(0, slash))) return false;
         const double t0 = nowMs();
         const bool ok = cachefile::writeAtomic(path, kMagic, kFormatVersion, payload);
-        RTG_LOGI("mapdb", "%s %ls (%.1f MB, %.0f ms)", ok ? "saved" : "could not save", path.c_str(),
+        RTG_LOGI("mapdb", "%s %s (%.1f MB, %.0f ms)", ok ? "saved" : "could not save", cachefile::logName(path).c_str(),
                  static_cast<double>(payload.size()) / 1048576.0, nowMs() - t0);
         return ok;
     }
@@ -268,11 +278,16 @@ struct MapDb::Impl {
         if (!r.ok() || fileWorld != world || fileVersion != version) return false;   // hash collision in the file name
         const uint32_t modelCount = r.u32();
         if (!r.ok() || modelCount > r.remaining() / 4) return false;
-        models.reserve(modelCount);
+        // A prefix may have been added to the blocklist since the file was written: such models are
+        // left out, with their objects (remap = kNoModel), and the file is written again without them.
+        std::vector<uint32_t> remap(modelCount, kNoModel);
         for (uint32_t i = 0; i < modelCount && r.ok(); ++i) {
             Model m;
             m.path = r.str();
-            modelIndex.emplace(m.path, i);
+            if (!r.ok()) break;
+            if (isEncryptedModelPath(m.path)) { blockedModels.insert(m.path); continue; }
+            remap[i] = static_cast<uint32_t>(models.size());
+            modelIndex.emplace(m.path, remap[i]);
             models.push_back(std::move(m));
         }
         std::vector<DiskRec> recs;
@@ -283,22 +298,24 @@ struct MapDb::Impl {
         t.samples = r.u32();
         r.podVector(t.heights);
         const bool terrainOk = t.samples > 0 && t.heights.size() == static_cast<size_t>(t.samples) * t.samples;
-        if (!r.ok() || !terrainOk || models.size() != modelCount) return false;
+        if (!r.ok() || !terrainOk) return false;
         objects.reserve(recs.size());
         byArmaId.reserve(recs.size());
         for (const DiskRec& d : recs) {
             if (d.model >= modelCount) return false;
+            const uint32_t model = remap[d.model];
+            if (model == kNoModel) { ++encryptedDropped; continue; }
             Rec rec;
             rec.x = d.x; rec.y = d.y; rec.z = d.z;
             rec.dir = {d.dir[0], d.dir[1], d.dir[2]};
             rec.up = {d.up[0], d.up[1], d.up[2]};
             rec.scale = d.scale;
             rec.flags = d.flags;
-            rec.model = d.model;
-            rec.armaId = makeArmaId(models[d.model].path, {d.x, d.y, d.z});
+            rec.model = model;
+            rec.armaId = makeArmaId(models[model].path, {d.x, d.y, d.z});
             const uint32_t id = static_cast<uint32_t>(objects.size());
             objects.push_back(rec);
-            ++models[d.model].uses;
+            ++models[model].uses;
             byArmaId.emplace(rec.armaId, id);
             grid[cellKey(rec.x, rec.y)].push_back(id);
         }
@@ -352,9 +369,18 @@ void MapDb::setCacheFolder(const std::wstring& folder) {
 
 bool MapDb::open(const std::string& world, const std::string& version) {
     const double t0 = nowMs();
+    bool rewrite = false;
     {
         std::unique_lock lock(impl_->mu);
-        if (impl_->world == world && impl_->version == version && !impl_->world.empty()) {
+        bool sameMap = impl_->world == world && impl_->version == version && !impl_->world.empty();
+        if (sameMap) {
+            // The blocklist file is read again at each mission start: a model that is on it now means
+            // what is in memory is stale, and the map is loaded again from the start.
+            for (const Model& m : impl_->models) {
+                if (isEncryptedModelPath(m.path)) { sameMap = false; break; }
+            }
+        }
+        if (sameMap) {
             impl_->clearMissionStateLocked();
             return impl_->completeLocked();
         }
@@ -368,10 +394,13 @@ bool MapDb::open(const std::string& world, const std::string& version) {
             return false;
         }
         impl_->adoptKnownMeshesLocked();
+        rewrite = impl_->encryptedDropped > 0;
+        if (rewrite) RTG_LOGW("mapdb", "%zu cached objects left out: their models are encrypted content", impl_->encryptedDropped);
         RTG_LOGI("mapdb", "%s (%s): %zu objects, %zu models, terrain %u x %u from cache in %.0f ms", world.c_str(), version.c_str(),
                  impl_->objects.size(), impl_->models.size(), impl_->terrain->samples, impl_->terrain->samples, nowMs() - t0);
     }
     requestMissingModels(SIZE_MAX);
+    if (rewrite) save();   // the cache file still holds the objects that were just left out
     return true;
 }
 
@@ -671,6 +700,7 @@ MapDb::Stats MapDb::stats() const {
         if (r.flags & MapDestroyed) ++out.destroyed;
         if (r.flags & MapAdded) ++out.added;
     }
+    out.encryptedDropped = s.encryptedDropped;
     out.fromCache = s.fromCache;
     out.complete = s.completeLocked();
     out.terrain = s.terrain != nullptr;

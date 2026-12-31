@@ -117,6 +117,7 @@ MeshKey meshKeyForDraw(const DrawRecord& d);   // 0 when the draw's buffers have
 // True for model paths that belong to encrypted (EBO) addons; such models are never requested, captured or cached.
 // A fixed list of Creator DLC prefixes plus <profile>/rtg_renderer/ebo_blocklist.txt (one prefix per line).
 // The list cannot be complete: see docs/TESTING_C.md "Encrypted content".
+// Textures have no path: a texture counts as encrypted when the model it was captured with does.
 bool isEncryptedModelPath(const std::string& modelPath);
 void loadEncryptedBlocklist(const std::wstring& file);
 
@@ -132,6 +133,8 @@ std::string trialNext();
 bool trialBegin(const std::string& modelPath);
 // "assetEnd": stops recording; copies, readback and processing then run over the next frames and on workers.
 void trialEnd(const std::string& modelPath);
+// For "shutdown": drops every D3D reference a running trial holds. Call before the hooks come out.
+void trialAbort();
 bool trialBusy();
 // JSON of the last finished trial's measurements (the four things the trial must prove), for "status".
 std::string trialStatusJson();

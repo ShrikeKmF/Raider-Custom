@@ -60,24 +60,33 @@ before the UI gives the same result with less risk. Taking over presenting stays
 
 | Command | Args | Returns |
 |---|---|---|
-| `init` | profile folder, `productVersion`, `worldName`, map version hash | `ok` or `off:<reason>` |
+| `init` | profile name, `productVersion`, `worldName`, map version hash | `ok` or `off:<reason>` |
 | `status` | | JSON: state, reason, fps, timings, counts |
 | `frame` | camera pos ASL (3), dir (3), up (3), fovY, view mode, sun dir (3), overcast, fog, rain, dayTime, frameNo | `` |
 | `mapBegin` | world, version | `cached` or `scan` |
 | `mapBatch` | `[[model, x, y, z, dx, dy, dz, ux, uy, uz, scale, flags], ...]` | count stored |
-| `terrain` | cell size, samples, first row, rows of heights | `` |
+| `terrain` | cell size, samples, first sample index, up to 400 heights | `` |
 | `mapEnd` | | `ok` |
 | `mapChange` | model, x, y, z, flags | `` |
 | `assetNext` | | model path for the capture trial, or `` |
-| `assetBegin` / `assetEnd` | model path | `` |
-| `set` / `get` | key, value | value |
+| `assetBegin` / `assetEnd` | model path (`assetBegin` once for the baseline, then once per distance step) | `` |
+| `mapCheck` | model paths | `ok` or `encrypted:<path>` |
+| `set` / `get` | key, value (`get cutOverActive`: `1` only while cut-over is really in effect) | value |
+| `force` | `[key, value]` pairs from the server: `quality`, `cutOver`, `newImage`, `enabled` (off only). Memory only, never saved; no pairs clears it | `ok` |
+| `shutdown` | | `ok`; unhooks and frees everything; `init` works again afterwards |
+| `version` | | DLL version |
+| `probeWrite` | | `ok`; writes the probe's files now |
+| `reloadTable` | | `ok` after a person edited `shader_table_<version>.json` |
 | `mapOff` | model path that was found encrypted | `ok`; off until the game restarts |
 
-The DLL reports back through `ExtensionCallback` (name `rtg_renderer`) for state changes.
+The DLL reports back through `ExtensionCallback` (name `rtg_renderer`, function `state`, data `off:<reason>`) for state changes.
+
+The addon calls `shutdown` when the mission ends or the main display closes, so the hooks are never left
+in place in the menus or the server browser.
 
 ## What is honest about this build
 
 - Nothing here has run inside Arma yet. It compiles; the first real test is package 2 on a member's PC.
 - Package 6 (materials) and 9 (sky, water, grass, particles) start as pass-through: draws the renderer
   doesn't understand are left to Arma. Coverage grows as `shader_table.json` grows.
-- Gates still apply. Each package has its test in `docs/TESTING.md`. Passing a gate needs a member's PC.
+- Gates still apply. Each package has its test in `docs/TESTING_A.md`, `TESTING_B.md` and `TESTING_C.md`. Passing a gate needs a member's PC.

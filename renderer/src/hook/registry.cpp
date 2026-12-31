@@ -85,6 +85,20 @@ void resetRecord(ResourceRecord& r, void* resource, uint8_t kind) {
     r.lock.unlock();
 }
 
+std::atomic<uint64_t> g_madeAtBind{0};
+
+// What the table says about a shader, copied to where the draw path reads it without a lookup.
+void applyTable(ShaderRecord& rec, const ShaderInfo* info) {
+    rec.role.store(info ? static_cast<uint8_t>(info->role) : uint8_t{0}, std::memory_order_relaxed);
+    rec.cameraFields.store(info && (info->field("viewProj") || (info->field("view") && info->field("proj"))), std::memory_order_relaxed);
+    uint64_t named = 0;
+    if (info)
+        for (const auto& field : info->cb)
+            if (field.second.stage >= 0 && field.second.stage < 3 && field.second.slot < kCbSlots)
+                named |= 1ull << (16 * field.second.stage + field.second.slot);
+    rec.tableCb.store(named, std::memory_order_relaxed);
+}
+
 struct LayoutStore {
     std::mutex lock;
     std::unordered_map<Hash64, uint32_t> idByHash;
@@ -200,9 +214,7 @@ ShaderRecord* registerShader(void* shader, const void* bytecode, size_t size, in
     rec->stage = static_cast<uint8_t>(stage);
     rec->cbMask.store(0x3FFF, std::memory_order_relaxed);
     rec->srvMask.store(0xFFFF, std::memory_order_relaxed);
-    const ShaderInfo* info = shaderTable().find(key);
-    rec->role.store(info ? static_cast<uint8_t>(info->role) : uint8_t{0}, std::memory_order_relaxed);
-    rec->cameraFields.store(info && (info->field("viewProj") || (info->field("view") && info->field("proj"))), std::memory_order_relaxed);
+    applyTable(*rec, shaderTable().find(key));
     probe::shaderCreated(rec, key, stage, bytecode, size);
     return rec;
 }
@@ -278,6 +290,7 @@ ResourceRecord* resourceRecord(ID3D11Resource* resource) {
     if (!resource) return nullptr;
     if (ResourceRecord* rec = registry().resources.find(resource)) return rec;
     // Created before the hooks went in (or by DXGI): ask the object what it is. No content key is possible.
+    g_madeAtBind.fetch_add(1, std::memory_order_relaxed);
     D3D11_RESOURCE_DIMENSION dim = D3D11_RESOURCE_DIMENSION_UNKNOWN;
     resource->GetType(&dim);
     if (dim == D3D11_RESOURCE_DIMENSION_BUFFER) {
@@ -407,12 +420,10 @@ void markBackBuffer(ID3D11Resource* tex) {
 
 void refreshShaderRoles() {
     ShaderTable& table = shaderTable();
-    registry().shaders.forEach([&](const void*, ShaderRecord& rec) {
-        const ShaderInfo* info = table.find(rec.key);
-        rec.role.store(info ? static_cast<uint8_t>(info->role) : uint8_t{0}, std::memory_order_relaxed);
-        rec.cameraFields.store(info && (info->field("viewProj") || (info->field("view") && info->field("proj"))), std::memory_order_relaxed);
-    });
+    registry().shaders.forEach([&](const void*, ShaderRecord& rec) { applyTable(rec, table.find(rec.key)); });
 }
+
+uint64_t recordsMadeAtBind() { return g_madeAtBind.load(std::memory_order_relaxed); }
 
 }  // namespace rtg::hook
 

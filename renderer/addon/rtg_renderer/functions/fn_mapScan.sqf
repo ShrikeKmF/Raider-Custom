@@ -43,6 +43,7 @@ RTG_scan = createHashMapFromArray [
     ["queuePos", 0],
     ["batch", []],
     ["batchChars", 0],
+    ["newModels", []],            // model paths not yet put to "mapCheck"
     ["sent", 0],
     ["cellSize", _cellSize],
     ["samples", _samples],

@@ -1,6 +1,8 @@
 // Start-up, shutdown and the links between the modules. The order things start in lives here only.
 #pragma once
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace rtg::runtime {
 
@@ -9,7 +11,8 @@ void setCallback(ExtensionCallback fn);
 
 // "init": returns "ok" or "off:<reason>". Safe to call again (every mission start).
 std::string init(const std::string& profileName, const std::string& productVersion, const std::string& world, const std::string& mapVersion);
-// "shutdown": everything stopped and Arma's functions restored, in reverse order of init.
+// "shutdown": safe at any time. Hooks out, threads stopped, renderer and D3D12 device released; a later
+// "init" (the next mission) starts everything again. A safety trip still lasts for the game session.
 void shutdown();
 // Process exit (DllMain): only what is safe under the loader lock.
 void processExit();
@@ -17,12 +20,18 @@ void processExit();
 bool initialised();
 std::string stateText();          // "on" or "off:<reason>"
 std::string statusJson();
-std::string logPath();
+std::string logPath();           // "<profile>\\rtg_renderer\\rtg_renderer.log": for display, never an absolute path
+// "force": the server's values for this session replace the ones forced before (an empty list clears them).
+// Keys and values outside core/config.h's allow-list are ignored and logged. Nothing is saved.
+void forceSettings(const std::vector<std::pair<std::string, std::string>>& pairs);
+// "get cutOverActive": the renderer runs and cut-over is really replacing Arma's draws (see cutover/policy.h).
+bool cutOverActive();
 // Reads shader_table_<game version>.json again and passes the roles on to the hooks.
 bool reloadShaderTable();
 // Development only, not saved: Renderer::setAllowPartialImage. Applied when the renderer starts if it has not yet.
 void setAllowPartialImage(bool allow);
-// After a setting changed: switches modes, saves settings.ini. Returns the value now in effect.
+// After a setting changed: starts, stops (enabled = 0 is a full shutdown) or switches modes, and saves
+// settings.ini. Returns the value now in effect.
 std::string settingChanged(const std::string& key);
 
 }  // namespace rtg::runtime

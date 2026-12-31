@@ -33,7 +33,9 @@ using Microsoft::WRL::ComPtr;
 namespace rtg::interop {
 namespace {
 
-constexpr uint64_t kMaxImageAgeFrames = 3;   // an older image than this means the renderer stalled
+// Frame numbers here are the frame Arma is recording; the newest image can only come from the frame
+// before it, so a fresh image has age 1. Older than this means the renderer stalled.
+constexpr uint64_t kMaxImageAgeFrames = 4;
 constexpr int kTimerSets = 4;
 constexpr int kCopyAllocators = 4;
 
@@ -290,11 +292,22 @@ bool resizeLocked(uint32_t width, uint32_t height, DXGI_FORMAT format) {
     return true;
 }
 
+// True while the window Arma presents to is the foreground window. Only asked when a key goes down.
 bool armaHasKeyboard() {
-    DWORD pid = 0;
-    const HWND foreground = GetForegroundWindow();
-    if (foreground) GetWindowThreadProcessId(foreground, &pid);
-    return pid == GetCurrentProcessId();
+    IDXGISwapChain* swapChain = hook::armaSwapChain();
+    DXGI_SWAP_CHAIN_DESC desc = {};
+    if (!swapChain || FAILED(swapChain->GetDesc(&desc)) || !desc.OutputWindow) return false;
+    return GetForegroundWindow() == desc.OutputWindow;
+}
+
+// Is this texture the swap chain's back buffer? Asked afresh each time and released at once: a
+// reference kept across frames would make Arma's ResizeBuffers fail.
+bool isBackBuffer(ID3D11Texture2D* texture) {
+    IDXGISwapChain* swapChain = hook::armaSwapChain();
+    ComPtr<ID3D11Texture2D> backBuffer;
+    if (!swapChain || FAILED(swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer)))) return false;
+    ComPtr<IUnknown> a, b;
+    return SUCCEEDED(backBuffer.As(&a)) && SUCCEEDED(texture->QueryInterface(IID_PPV_ARGS(&b))) && a == b;
 }
 
 // The one-key switch. Polled once per frame on Arma's render path; acts on the key going down,
@@ -305,8 +318,10 @@ bool armaHasKeyboard() {
 void pollKeys() {
     const bool down = (GetAsyncKeyState(settings().toggleKey) & 0x8000) != 0;
     if (down && !g->keyWasDown && armaHasKeyboard()) {
-        settings().newImage = !settings().newImage;
-        RTG_LOGI("shell", "switch: %s image", settings().newImage ? "new" : "original");
+        // Runtime state only: the saved setting is the start-up default and is never written here.
+        const bool now = !runtimeFlags().newImage.load();
+        runtimeFlags().newImage.store(now);
+        RTG_LOGI("shell", "switch: %s image", now ? "new" : "original");
     }
     g->keyWasDown = down;
 
@@ -315,7 +330,7 @@ void pollKeys() {
     const bool f10 = chord && (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
     if (f9 && !g->f9WasDown && armaHasKeyboard()) imagediff::requestCaptureReference();
     if (f10 && !g->f10WasDown && armaHasKeyboard()) {
-        if (settings().newImage) imagediff::requestCompare(imagediff::Source::NewImage, imagediff::Source::ArmaImage);
+        if (runtimeFlags().newImage.load()) imagediff::requestCompare(imagediff::Source::NewImage, imagediff::Source::ArmaImage);
         else imagediff::requestCompare(imagediff::Source::ArmaImage, imagediff::Source::Reference);
     }
     g->f9WasDown = f9;
@@ -364,6 +379,15 @@ void composeBody(ID3D11DeviceContext* ctx, uint64_t frame) {
     rtv->GetResource(&targetResource);
     ComPtr<ID3D11Texture2D> target;
     if (!targetResource || FAILED(targetResource.As(&target))) { ++g->stats.kept; return; }
+    // Only ever the swap chain's back buffer: any other target bound here is Arma's business.
+    if (!isBackBuffer(target.Get())) {
+        if (!g->warnedTarget) {
+            g->warnedTarget = true;
+            RTG_LOGW("shell", "the interface is not being drawn into the back buffer; original image stays");
+        }
+        ++g->stats.kept;
+        return;
+    }
     D3D11_TEXTURE2D_DESC td = {};
     target->GetDesc(&td);
 
@@ -378,13 +402,10 @@ void composeBody(ID3D11DeviceContext* ctx, uint64_t frame) {
     {
         std::lock_guard<std::mutex> lock(g->lock);
         collectRetiredLocked();
-        const bool usable = td.SampleDesc.Count == 1 && td.ArraySize == 1 && formatFamily(td.Format) != 0;
-        if (usable && (td.Width != g->info.width || td.Height != g->info.height ||
-                       formatFamily(td.Format) != formatFamily(static_cast<DXGI_FORMAT>(g->info.format)))) {
-            // The interface target is not what the Resize hook told us (or it never did): follow it.
-            resizeLocked(td.Width, td.Height, td.Format);
-        }
-        const bool match = usable && g->info.width == td.Width && g->info.height == td.Height && g->arma.tex11;
+        // The shared textures are sized by the Resize hook only. Until they match, Arma's image stays.
+        const bool match = td.SampleDesc.Count == 1 && td.ArraySize == 1 && g->info.width == td.Width && g->info.height == td.Height &&
+                           formatFamily(td.Format) != 0 &&
+                           formatFamily(td.Format) == formatFamily(static_cast<DXGI_FORMAT>(g->info.format)) && g->arma.tex11;
         if (!match && !g->warnedTarget) {
             g->warnedTarget = true;
             RTG_LOGW("shell", "interface target %ux%u format %u samples %u cannot be composed into; original image stays",
@@ -393,7 +414,7 @@ void composeBody(ID3D11DeviceContext* ctx, uint64_t frame) {
         if (match) {
             captureArma = g->armaCapture && !g->armaLocked;
             // An image already put under Arma's remaining passes this frame must not be copied over them.
-            show = settings().enabled && settings().newImage && viewHandled && g->published >= 0 && g->publishedHandled &&
+            show = settings().enabled && runtimeFlags().newImage.load() && viewHandled && g->published >= 0 && g->publishedHandled &&
                    g->injectedFrame != frame && frame >= g->publishedFrame && frame - g->publishedFrame <= kMaxImageAgeFrames;
             if (show || captureArma) composeValue = ++g->composeIssued;
             if (captureArma) armaCopy = g->arma.tex11;
@@ -523,6 +544,7 @@ bool init(ID3D11Device* armaDevice) {
 void shutdown() {
     if (!g) return;
     cutover::setInjectFunction(nullptr);
+    cutover::setInjectReadyFunction(nullptr);
     detail::releaseInjectObjects();
     g->ready = false;
     // Let both queues drain before anything they use is released.
@@ -747,6 +769,7 @@ void composeBeforeUi(ID3D11DeviceContext* ctx, uint64_t frame) {
         safety::trip(safety::OffReason::D3D12Unavailable, "compose before the interface failed");
     }
     t_insideShell = false;
+    if (!g) return;   // shut down underneath us: nothing left to count into
     const double ms = shell::nowMs() - start;
     g->stats.cpuMsAvg = g->stats.samples == 0 ? ms : g->stats.cpuMsAvg * 0.95 + ms * 0.05;
     if (ms > g->stats.cpuMsMax) g->stats.cpuMsMax = ms;

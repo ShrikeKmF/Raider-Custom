@@ -25,6 +25,9 @@ class CfgFunctions
             class set {};
             class frame {};
             class slowTick {};
+            class shutdown {};
+            class forced {};
+            class forcedSend {};
             class mapVersion {};
             class isEncrypted {};
             class mapScan {};
@@ -37,6 +40,16 @@ class CfgFunctions
             class settingsLoad {};
             class status {};
         };
+    };
+};
+
+// The server sends forced settings with remoteExec (fn_forced.sqf). Listed here so missions that only
+// allow named functions still let it through; the function itself checks that the sender is the server.
+class CfgRemoteExec
+{
+    class Functions
+    {
+        class RTG_fnc_forced { allowedTargets = 0; jip = 1; };
     };
 };
 

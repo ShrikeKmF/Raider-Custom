@@ -87,6 +87,10 @@ const BoundState* boundState(ID3D11DeviceContext*);
 //  - code running on one of Arma's threads outside a listener wraps its calls in a Bypass.
 // Changing pipeline state under a bypass and not putting it back leaves BoundState wrong; restore what you change.
 void setThreadInternal(bool internal);
+// Stops listener callbacks: none is started from now on, and the call returns when none is running any
+// more on another thread (true), or after timeoutMs with one still running (false). Only then may
+// anything a listener uses be freed. install() lets callbacks run again.
+bool pauseListeners(uint32_t timeoutMs);
 struct Bypass {
     Bypass();
     ~Bypass();

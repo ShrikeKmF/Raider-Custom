@@ -109,6 +109,7 @@ std::string commandGet(const Args& a) {
     if (key == "version") return kVersion;
     if (key == "gameVersion") return safety::gameVersion();
     if (key == "crashedLastTime") return safety::crashedLastTime() ? "1" : "0";
+    if (key == "cutOverActive") return runtime::cutOverActive() ? "1" : "0";
     std::string value;
     return getSetting(key, value) ? value : std::string("error:unknown key");
 }
@@ -121,6 +122,29 @@ std::string commandSet(const Args& a) {
     }
     if (!setSetting(a.text(0), a.text(1))) return "error:unknown key or bad value";
     return runtime::settingChanged(a.text(0));
+}
+
+// One argument per pair, each ["key", value]; no arguments clears what was forced before.
+std::string commandForce(const Args& a) {
+    std::vector<std::pair<std::string, std::string>> pairs;
+    for (const SqfValue& v : a.values) {
+        if (v.type != SqfValue::Type::Array || v.items.size() != 2 || v.items[0].type != SqfValue::Type::String) {
+            RTG_LOGW("ext", "force: an argument that is not a [key, value] pair was ignored");
+            continue;
+        }
+        const SqfValue& value = v.items[1];
+        // Whole numbers only are meaningful here; a number is turned into the text the settings parser reads.
+        pairs.emplace_back(v.items[0].text, value.type == SqfValue::Type::Number ? std::to_string(static_cast<long long>(value.number)) : value.text);
+    }
+    runtime::forceSettings(pairs);
+    return "ok";
+}
+
+// "ok", or "encrypted:<path>" for the first model that belongs to encrypted content.
+std::string commandMapCheck(const Args& a) {
+    for (const SqfValue& v : a.values)
+        if (v.type == SqfValue::Type::String && isEncryptedModelPath(normaliseModelPath(v.text))) return "encrypted:" + v.text;
+    return "ok";
 }
 
 // Commands that only make sense once init has answered "ok".
@@ -137,6 +161,8 @@ std::string dispatch(const std::string& command, const Args& a, int& code) {
     if (command == "set") return commandSet(a);
     if (command == "version") return kVersion;
     if (command == "shutdown") { runtime::shutdown(); return "ok"; }
+    if (command == "force") return commandForce(a);
+    if (command == "mapCheck") return commandMapCheck(a);
     // Encrypted map content: off for the rest of this game session, never saved to settings.ini.
     if (command == "mapOff") {
         safety::trip(safety::OffReason::UnknownMap, ("encrypted map content: " + a.text(0)).c_str());

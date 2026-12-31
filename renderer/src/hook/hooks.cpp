@@ -22,12 +22,71 @@ namespace {
 
 // ---------------------------------------------------------------- globals
 
+// One per thread that runs listener callbacks, so "is any callback running?" can be asked from outside
+// without the callbacks paying for a locked instruction: only the owning thread writes 'busy'.
+constexpr uint32_t kFlightSlots = 128;
+struct FlightSlot {
+    std::atomic<uint32_t> owner{0};        // thread id; 0 = free
+    std::atomic<uint32_t> busy{0};         // listener callbacks running on the owner thread (they can nest)
+    char pad[56] = {};                     // a cache line each: no two threads write the same line
+};
+FlightSlot g_flight[kFlightSlots];
+std::atomic<uint32_t> g_flightShared{0};   // the same count for threads that found every slot taken
+std::atomic<bool> g_listenersPaused{true}; // no listener callback may start (until install)
+
 struct ThreadData {
     int depth = 0;                         // > 0: calls on this thread are ours and pass straight through
     ID3D11DeviceContext* lastContext = nullptr;
     ContextState* lastState = nullptr;
+    FlightSlot* flight = nullptr;
+    bool flightTried = false;
 };
 thread_local ThreadData t_thread;
+
+// Gives the thread's slot back when the thread ends. Touched only when a slot is claimed, so the
+// per-call path never runs a thread-local constructor check for it.
+struct FlightSlotOwner {
+    FlightSlot* slot = nullptr;
+    ~FlightSlotOwner() {
+        if (slot) slot->owner.store(0, std::memory_order_release);
+    }
+};
+
+void claimFlightSlot(ThreadData& t) noexcept {
+    static thread_local FlightSlotOwner owner;
+    t.flightTried = true;
+    const uint32_t id = GetCurrentThreadId();
+    for (uint32_t i = 0; i < kFlightSlots; ++i) {
+        FlightSlot& slot = g_flight[(id / 4 + i) % kFlightSlots];
+        uint32_t expected = 0;
+        if (slot.owner.compare_exchange_strong(expected, id)) {
+            owner.slot = &slot;
+            t.flight = &slot;
+            return;
+        }
+    }
+}
+
+// False: listeners are paused, nothing may be called. True must be paired with flightLeave.
+inline bool flightEnter(ThreadData& t) noexcept {
+    if (!t.flight && !t.flightTried) claimFlightSlot(t);
+    if (t.flight) {
+        // A plain store: pauseListeners() makes it visible with FlushProcessWriteBuffers before it reads.
+        t.flight->busy.store(t.flight->busy.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        if (!g_listenersPaused.load(std::memory_order_relaxed)) return true;
+        t.flight->busy.store(t.flight->busy.load(std::memory_order_relaxed) - 1, std::memory_order_relaxed);
+        return false;
+    }
+    g_flightShared.fetch_add(1);
+    if (!g_listenersPaused.load()) return true;
+    g_flightShared.fetch_sub(1);
+    return false;
+}
+
+inline void flightLeave(ThreadData& t) noexcept {
+    if (t.flight) t.flight->busy.store(t.flight->busy.load(std::memory_order_relaxed) - 1, std::memory_order_release);
+    else g_flightShared.fetch_sub(1);
+}
 
 std::atomic<bool> g_live{false};           // hooks act (installed, and safety has not tripped)
 std::atomic<bool> g_installed{false};
@@ -35,6 +94,7 @@ std::atomic<bool> g_recording{true};
 std::atomic<bool> g_timing{false};
 std::atomic<ID3D11Device*> g_device{nullptr};
 std::atomic<IDXGISwapChain*> g_swapChain{nullptr};
+std::atomic<uint32_t> g_epoch{1};          // goes up each time the hooks go in; see refreshContext
 std::mutex g_installLock;
 bool g_minHookReady = false;
 
@@ -63,6 +123,7 @@ inline void fanOut(uint32_t interest, F&& call) noexcept {
     const ListenerSet* set = g_listeners.load(std::memory_order_acquire);
     if (!(set->anyInterest & interest)) return;
     ThreadData& t = t_thread;
+    if (!flightEnter(t)) return;
     ++t.depth;
     try {
         for (uint32_t i = 0; i < set->count; ++i)
@@ -71,6 +132,7 @@ inline void fanOut(uint32_t interest, F&& call) noexcept {
         hookFailure("a listener threw");
     }
     --t.depth;
+    flightLeave(t);
 }
 
 inline int64_t qpcNow() {
@@ -256,6 +318,7 @@ ContextState* lookupContext(ID3D11DeviceContext* c, ThreadData& t) {
                 s->context = c;
                 s->deferred = c->GetType() == D3D11_DEVICE_CONTEXT_DEFERRED;
                 s->bound.deferred = s->deferred;
+                s->epoch = g_epoch.load(std::memory_order_relaxed);
                 if (owner == device) {
                     if (!s->deferred) syncFromContext(*s, c);
                     s->ours.store(true, std::memory_order_release);
@@ -271,13 +334,34 @@ ContextState* lookupContext(ID3D11DeviceContext* c, ThreadData& t) {
     return s;
 }
 
+// The hooks were out for a while (shutdown, then init for the next mission): what this context had bound
+// when they came out is not what it has bound now.
+void refreshContext(ContextState& s, ID3D11DeviceContext* c, ThreadData& t) noexcept {
+    s.epoch = g_epoch.load(std::memory_order_relaxed);
+    s.drawIndex = 0;
+    s.mapCount = 0;
+    for (QueryRecord*& q : s.openQueries) q = nullptr;
+    ++t.depth;
+    try {
+        s.cbUploads.clear();
+        s.capture.reset();
+        if (s.deferred) resetBound(s);   // a list recorded across the gap is not recorded; the next one is
+        else syncFromContext(s, c);
+    } catch (...) {
+        hookFailure("context refresh");
+    }
+    --t.depth;
+}
+
 // Null means: pass the call through untouched.
 inline ContextState* enter(ID3D11DeviceContext* c) {
     if (!g_live.load(std::memory_order_relaxed)) return nullptr;
     ThreadData& t = t_thread;
     if (t.depth) return nullptr;
     ContextState* s = t.lastContext == c ? t.lastState : lookupContext(c, t);
-    return s && s->ours.load(std::memory_order_relaxed) ? s : nullptr;
+    if (!s || !s->ours.load(std::memory_order_relaxed)) return nullptr;
+    if (s->epoch != g_epoch.load(std::memory_order_relaxed)) refreshContext(*s, c, t);
+    return s;
 }
 
 inline bool deviceTracked(ID3D11Device* d) {
@@ -460,12 +544,14 @@ CTX_DETOUR(HRESULT, Map, ID3D11Resource* resource, UINT subresource, D3D11_MAP t
     ContextState* s = enter(c);
     CallScope scope(s);
     const bool reading = type == D3D11_MAP_READ || type == D3D11_MAP_READ_WRITE;
-    if (s && reading && mapped) {
+    // Only the first subresource is ever answered (that is all cut-over learns), and only while the
+    // answered Map can be remembered until its Unmap.
+    if (s && reading && mapped && subresource == 0 && s->mapCount < 16) {
         int answer = S_OK;
         bool answered = false;
         fanOut(InterestReadbackAnswer, [&](Listener& l) { answered = answered || l.onMapRead(c, resource, mapped, &answer); });
         if (answered) {
-            if (SUCCEEDED(answer) && s->mapCount < 16) {
+            if (SUCCEEDED(answer)) {
                 ActiveMap& m = s->maps[s->mapCount++];
                 m = ActiveMap();
                 m.resource = resource; m.subresource = subresource; m.answered = true;
@@ -902,6 +988,7 @@ HRESULT STDMETHODCALLTYPE hk_CreateDeferredContext(ID3D11Device* d, UINT flags, 
             s->ours.store(false, std::memory_order_release);
             s->context = *out;
             s->deferred = true;
+            s->epoch = g_epoch.load(std::memory_order_relaxed);
             resetBound(*s);
             s->drawIndex = 0;
             s->mapCount = 0;
@@ -1203,6 +1290,8 @@ bool install() {
         RTG_LOGE("hook", "install threw");
         return false;
     }
+    g_epoch.fetch_add(1, std::memory_order_relaxed);   // every known context reads its state again at its next call
+    g_listenersPaused.store(false);
     g_installed.store(true, std::memory_order_release);
     g_live.store(safety::active(), std::memory_order_release);
     RTG_LOGI("hook", "hooks installed");
@@ -1262,6 +1351,23 @@ const BoundState* boundState(ID3D11DeviceContext* c) {
     const ThreadData& t = t_thread;
     const ContextState* s = t.lastContext == c ? t.lastState : contexts().find(c);
     return s ? &s->bound : nullptr;
+}
+
+bool pauseListeners(uint32_t timeoutMs) {
+    g_listenersPaused.store(true);
+    // Callbacks mark themselves with a plain store and then read the flag just set. This makes every
+    // such store visible: after it, a callback either shows in the counts below or has seen the flag.
+    FlushProcessWriteBuffers();
+    const FlightSlot* own = t_thread.flight;
+    const ULONGLONG until = GetTickCount64() + timeoutMs;
+    for (;;) {
+        bool busy = g_flightShared.load() != 0;
+        for (const FlightSlot& slot : g_flight)
+            if (&slot != own && slot.busy.load(std::memory_order_acquire) != 0) busy = true;
+        if (!busy) return true;
+        if (GetTickCount64() >= until) return false;
+        Sleep(1);
+    }
 }
 
 void setThreadInternal(bool internal) {

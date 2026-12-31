@@ -33,6 +33,7 @@ class MapDb {
 public:
     bool open(const std::string& world, const std::string& version);   // loads the cache if present
     bool complete() const;
+    // Objects whose model path is encrypted content (isEncryptedModelPath) are dropped: never stored, never cached.
     void addBatch(const std::vector<MapObject>& objs);
     void setTerrain(TerrainInfo t);
     void markChanged(uint64_t armaId, uint32_t flags);                // destroyed / hidden / restored
@@ -75,7 +76,7 @@ public:
     void requestMissingModels(size_t maxModels);
     bool saveNow();                                           // like save() but on the calling thread (exit)
     // Counters for "status" and the package 4 test.
-    struct Stats { size_t objects = 0, models = 0, cells = 0, hidden = 0, destroyed = 0, added = 0; bool fromCache = false, complete = false, terrain = false; };
+    struct Stats { size_t objects = 0, models = 0, cells = 0, hidden = 0, destroyed = 0, added = 0, encryptedDropped = 0; bool fromCache = false, complete = false, terrain = false; };
     Stats stats() const;
 
 private:

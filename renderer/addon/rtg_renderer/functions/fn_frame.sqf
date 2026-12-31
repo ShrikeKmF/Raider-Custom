@@ -25,6 +25,7 @@
     Arma's own image. Picture-in-picture and mirrors cannot be seen from SQF: the DLL finds those
     from Arma's render targets. Loading screens: this handler does not run, and the DLL notices that.
 */
+if (!RTG_active) exitWith {};
 private _a = RTG_frameArgs;
 
 private _pos = AGLToASL positionCameraToWorld [0, 0, 0];
@@ -55,7 +56,7 @@ private _mode = call {
 };
 
 if (diag_frameNo % 60 == 0) then {
-    if (diag_frameNo % 120 == 0) then {call RTG_fnc_slowTick};
+    call RTG_fnc_slowTick;
     // Arma's config latitude is negative in the northern hemisphere.
     private _latitude = -(getNumber (configFile >> "CfgWorlds" >> worldName >> "latitude"));
     private _dayOfYear = dateToNumber date * 365;

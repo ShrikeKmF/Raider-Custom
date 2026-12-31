@@ -72,6 +72,7 @@ std::atomic<uint32_t> g_fullEvery{0};
 std::atomic<bool> g_immediateFull{false};   // the frame being written gets DrawRecords
 std::atomic<bool> g_deferredFull{false};    // deferred contexts make DrawRecords (this frame or the next is full)
 std::atomic<bool> g_counting{false};        // Stats or Full: the frame being written is counted
+std::atomic<bool> g_cbFromTable{false};     // Full mode: copy only the constant buffers the shader table names
 std::atomic<bool> g_uiRolesKnown{false};
 std::atomic<BeforeUiFn> g_beforeUi{nullptr};
 std::atomic<PublishedFn> g_published{nullptr};
@@ -90,7 +91,10 @@ struct FrameState {
     bool composed = false;
     bool passCallDone = false;       // the before-pass callback did its work this frame
     uint64_t passCallTried = 0;      // pass and role of the last attempt that was turned down
-    bool timed = false;
+    bool timed = false;              // a probe sample: full records and call timing
+    bool callTimed = false;          // call timing is on for this frame
+    uint64_t hookTimedFrame = 0;     // newest timed frame and its results
+    double hookMsMain = 0, hookMsOthers = 0;
     // Learned from earlier frames: how many full-screen draws reach the back buffer before the interface.
     uint32_t expectedFullScreen = 0;
     uint32_t stableFrames = 0;
@@ -170,11 +174,19 @@ inline void fillRecord(DrawRecord& r, hook::ContextState& s, const Sink& sink, b
     r.indirect = d.indirect;
     if (!d.indexed) r.ib = BufferRange();
     r.screenCoverage = fullScreen ? 1.0f : 0.0f;   // only known for certain here; the probe measures the rest
-    // Constant buffers: only the slots the shaders declare, each as a shared snapshot of its contents now.
+    // Constant buffers, each as a shared snapshot of its contents now. For the renderer: only the ones the
+    // shader table names a field in for the bound shaders (none while the table is empty). For a probe
+    // sample: every slot the shaders declare, because the probe is what works out which ones matter.
+    const bool fromTable = g_cbFromTable.load(std::memory_order_relaxed);
+    uint64_t named = 0;
+    if (fromTable)
+        for (const hook::ShaderRecord* shader : b.shader)
+            if (shader) named |= shader->tableCb.load(std::memory_order_relaxed);
     for (uint32_t stage = 0; stage < 3; ++stage) {
         const hook::ShaderRecord* shader = b.shader[stage];
-        if (!shader) continue;
-        for (uint32_t mask = shader->cbMask.load(std::memory_order_relaxed); mask; mask &= mask - 1) {
+        if (!shader && !fromTable) continue;
+        uint32_t mask = fromTable ? static_cast<uint32_t>(named >> (16 * stage)) & 0x3FFFu : shader->cbMask.load(std::memory_order_relaxed);
+        for (; mask; mask &= mask - 1) {
             const uint32_t slot = static_cast<uint32_t>(std::countr_zero(mask));
             hook::ResourceRecord* rec = b.cb[stage][slot];
             if (!rec) continue;
@@ -190,8 +202,7 @@ void composeNow(ID3D11DeviceContext* immediate) {
 }
 
 inline bool isMainView(const hook::BoundState& b) {
-    return b.colorTargets[0] && b.targetWidth && b.targetWidth == g_backWidth.load(std::memory_order_relaxed) &&
-           b.targetHeight == g_backHeight.load(std::memory_order_relaxed);
+    return b.colorTargets[0] && isMainViewSize(b.targetWidth, b.targetHeight);
 }
 
 // 'attempt' names the pass and role: a refused attempt is not repeated for every draw of that pass.
@@ -452,7 +463,7 @@ private:
         FrameStats st;
         st.frameNumber = f.frameNumber;
         st.full = sink.full;
-        st.timed = g_frame.timed;
+        st.timed = g_frame.callTimed;
         st.draws = sink.drawCount;
         st.drawsDeferred = g_frame.drawsDeferred;
         st.commandLists = g_frame.commandLists;
@@ -467,6 +478,14 @@ private:
         st.uiFirstDraw = uiFirst;
         st.composed = g_frame.composed;
         hook::detail::forEachContext(&harvest, &st);
+        if (st.timed) {
+            g_frame.hookTimedFrame = st.frameNumber;
+            g_frame.hookMsMain = st.hookMsImmediate;
+            g_frame.hookMsOthers = st.hookMsDeferred;
+        }
+        st.hookTimedFrame = g_frame.hookTimedFrame;
+        st.hookMsMainThread = g_frame.hookMsMain;
+        st.hookMsOtherThreads = g_frame.hookMsOthers;
         LARGE_INTEGER now;
         QueryPerformanceCounter(&now);
         if (g_frame.lastPresentTicks) st.frameMs = static_cast<double>(now.QuadPart - g_frame.lastPresentTicks) * g_msPerTick;
@@ -546,7 +565,9 @@ private:
         // Lists executed in a full frame may be recorded during the frame before it.
         g_deferredFull.store(full || sampledNext, std::memory_order_relaxed);
         hook::detail::setRecording(m != Mode::Off);
-        hook::detail::setCallTiming(sampled);
+        g_cbFromTable.store(m == Mode::Full, std::memory_order_relaxed);
+        g_frame.callTimed = sampled || (m != Mode::Off && number % kTimingEvery == 0);
+        hook::detail::setCallTiming(g_frame.callTimed);
         g_frame.timed = sampled;
         g_frame.composed = false;
         g_frame.passCallDone = false;
@@ -611,6 +632,13 @@ void remove() {
     if (!g_added) return;
     hook::removeListener(&g_recorder);
     g_added = false;
+    hook::detail::setCallTiming(false);
+    // The frame that was open is dropped: the exchange hands the same snapshot out again at the next start.
+    g_frame = FrameState();
+    g_counting.store(false, std::memory_order_relaxed);
+    std::lock_guard<std::mutex> lists(g_listLock);
+    for (auto& pending : g_pendingLists) recycleSegmentLocked(std::move(pending.second));
+    g_pendingLists.clear();
 }
 
 void setScriptState(const ScriptFrameState& s) {
@@ -635,5 +663,14 @@ FrameStats lastStats() {
 uint64_t currentFrame() { return g_frameNumber.load(std::memory_order_relaxed); }
 bool currentFrameSampled() { return g_frame.timed; }
 uint32_t currentDrawOrdinal() { return g_frame.sink.drawCount; }
+
+bool isMainViewSize(uint32_t width, uint32_t height) {
+    return width && width == g_backWidth.load(std::memory_order_relaxed) && height == g_backHeight.load(std::memory_order_relaxed);
+}
+
+bool isMainViewTarget(void* colorResource) {
+    const hook::ResourceRecord* rec = colorResource ? hook::registry().resources.find(colorResource) : nullptr;
+    return rec && rec->kind == 1 && rec->alive.load(std::memory_order_relaxed) && isMainViewSize(rec->width, rec->height);
+}
 
 }  // namespace rtg::capture

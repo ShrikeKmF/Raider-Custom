@@ -122,6 +122,15 @@ struct Capture {
     std::unordered_map<void*, TextureCapture> textures;
 };
 
+// What a reset takes out of the listener. D3D references are never dropped while the listener's
+// mutex is held: a final Release runs Arma's (hooked) Release, which calls back into
+// onResourceReleased. So everything is moved in here under the lock and destroyed after it.
+struct Trash {
+    std::unique_ptr<Capture> cap;
+    std::vector<RawDraw> draws;
+    std::deque<PendingFrame> pending;
+};
+
 std::string jsonEscape(const std::string& s) {
     std::string out;
     for (char c : s) {
@@ -215,6 +224,13 @@ bool extractPiece(const Capture& cap, const Piece& p, const std::unordered_map<v
 
 // Runs on a worker. Returns the JSON summary of what the trial proved.
 std::string processCapture(Capture& cap) {
+    // Checked again here, before a single piece or texture is stored: the blocklist can gain a prefix
+    // (ebo_blocklist.txt is read again at mission start) between the trial's start and this point.
+    // Textures have no path of their own; they are judged by the model that was on screen.
+    if (isEncryptedModelPath(cap.model)) {
+        RTG_LOGW("trial", "%s: encrypted content, capture thrown away", cap.model.c_str());
+        return "{\"model\":\"" + jsonEscape(cap.model) + "\",\"ok\":false,\"error\":\"encrypted content\"}";
+    }
     std::unordered_map<void*, Hash64> bufferKeys;
     uint32_t keyAgree = 0, keyDisagree = 0, keyMissing = 0, preHookBuffers = 0, preHookBuffersRead = 0;
     for (auto& kv : cap.buffers) {
@@ -356,10 +372,11 @@ public:
             RTG_LOGW("trial", "%s refused: encrypted content is never captured", model.c_str());
             return false;
         }
+        Trash trash;   // declared before the lock: destroyed after it is released
         std::lock_guard<std::mutex> lock(mu_);
         const Phase phase = phase_.load();
         if (phase == Phase::Idle) {
-            resetLocked();
+            resetLocked(trash);
             cap_ = std::make_unique<Capture>();
             cap_->model = model;
             startedAt_ = presents_;
@@ -382,6 +399,7 @@ public:
 
     void end(const std::string& rawModel) {
         const std::string model = normaliseModelPath(rawModel);
+        Trash trash;
         std::lock_guard<std::mutex> lock(mu_);
         const Phase phase = phase_.load();
         if (!cap_ || cap_->model != model || (phase != Phase::Baseline && phase != Phase::Steps)) return;
@@ -389,7 +407,7 @@ public:
             // SQF could not show the model (createSimpleObject failed): take it out of the queue,
             // or "assetNext" would offer it for ever.
             RTG_LOGW("trial", "%s: ended before the model was shown; nothing captured", model.c_str());
-            resetLocked();
+            resetLocked(trash);
             phase_.store(Phase::Idle);
             assetCache().markModelFailed(model);
             assetCache().flush();
@@ -398,6 +416,18 @@ public:
         cap_->texturesStillChanging = presents_ - lastTexelChange_ < 10;
         endedAt_ = presents_;
         phase_.store(Phase::Copying);
+    }
+
+    // "shutdown" in the middle of a trial: let go of every D3D object now. A capture already with a
+    // worker holds plain memory only and finishes by itself.
+    void abort() {
+        Trash trash;
+        std::lock_guard<std::mutex> lock(mu_);
+        const Phase phase = phase_.load();
+        if (phase == Phase::Idle || phase == Phase::Processing) return;
+        RTG_LOGW("trial", "%s: abandoned (shutdown)", cap_ ? cap_->model.c_str() : "trial");
+        resetLocked(trash);
+        phase_.store(Phase::Idle);
     }
 
     bool busy() const { return phase_.load() != Phase::Idle; }
@@ -425,9 +455,12 @@ public:
             std::lock_guard<std::mutex> lock(createdMu_);
             created_.erase(resource);
         }
-        if (phase_.load(std::memory_order_relaxed) == Phase::Baseline || phase_.load(std::memory_order_relaxed) == Phase::Steps) {
+        const Phase phase = phase_.load(std::memory_order_relaxed);
+        if (phase == Phase::Baseline || phase == Phase::Steps) {
             // The address may be reused by a new resource, which must not inherit "was in the baseline".
-            std::lock_guard<std::mutex> lock(mu_);
+            // Its own small mutex, never held while anything is released, so this is safe to arrive at
+            // from a Release made anywhere in this file.
+            std::lock_guard<std::mutex> lock(baselineMu_);
             baseline_.erase(resource);
         }
     }
@@ -457,12 +490,17 @@ public:
     }
 
 private:
-    void resetLocked() {
-        cap_.reset();
-        baseline_.clear();
+    void resetLocked(Trash& trash) {
+        trash.cap = std::move(cap_);
+        trash.draws.insert(trash.draws.end(), std::make_move_iterator(frameDraws_.begin()), std::make_move_iterator(frameDraws_.end()));
         frameDraws_.clear();
+        for (PendingFrame& f : pending_) trash.pending.push_back(std::move(f));
         pending_.clear();
         pieces_.clear();
+        {
+            std::lock_guard<std::mutex> lock(baselineMu_);
+            baseline_.clear();
+        }
         step_ = 0;
         copyListBuilt_ = false;
         lastTexelChange_ = 0;
@@ -471,9 +509,10 @@ private:
     // Any failure ends the trial and leaves the renderer alone: a failed capture is not a reason to switch it off.
     void fail(const char* why) {
         RTG_LOGE("trial", "%s: trial abandoned", why);
+        Trash trash;
         std::lock_guard<std::mutex> lock(mu_);
         if (phase_.load() == Phase::Processing) return;   // the worker owns the data now
-        resetLocked();
+        resetLocked(trash);
         phase_.store(Phase::Idle);
     }
 
@@ -490,15 +529,19 @@ private:
         {
             std::lock_guard<std::mutex> lock(mu_);
             const Phase phase = phase_.load();
-            if (phase == Phase::Baseline) {
-                baseline_.insert(d.vb.Get());
-                if (d.ib) baseline_.insert(d.ib.Get());
-                return;
+            // d's references are dropped only after this block: it was declared before the lock.
+            if (phase != Phase::Baseline && phase != Phase::Steps) return;
+            {
+                std::lock_guard<std::mutex> baselineLock(baselineMu_);
+                if (phase == Phase::Baseline) {
+                    baseline_.insert(d.vb.Get());
+                    if (d.ib) baseline_.insert(d.ib.Get());
+                    return;
+                }
+                const bool vbNew = baseline_.find(d.vb.Get()) == baseline_.end();
+                const bool ibNew = d.ib && baseline_.find(d.ib.Get()) == baseline_.end();
+                if (!vbNew && !ibNew) return;
             }
-            if (phase != Phase::Steps) return;
-            const bool vbNew = baseline_.find(d.vb.Get()) == baseline_.end();
-            const bool ibNew = d.ib && baseline_.find(d.ib.Get()) == baseline_.end();
-            if (!vbNew && !ibNew) return;
             if (frameDraws_.size() >= kMaxTrialDrawsPerFrame) return;
             d.step = step_;
         }
@@ -605,18 +648,22 @@ private:
         return true;
     }
 
-    void resolvePendingLocked(bool force) {
+    // Resolved frames go into trash (they hold D3D references; see Trash).
+    void resolvePendingLocked(bool force, Trash& trash) {
         const std::shared_ptr<const FrameSnapshot> snap = frameExchange().latest();
         while (!pending_.empty()) {
             PendingFrame& frame = pending_.front();
             if (snap && snapshotMatches(frame, *snap)) resolveFrameLocked(frame, snap.get());
             else if (force || presents_ - frame.present >= kSnapshotWaitPresents) resolveFrameLocked(frame, nullptr);
             else break;
+            trash.pending.push_back(std::move(frame));
             pending_.pop_front();
         }
     }
 
     void present() {
+        Trash trash;                     // destroyed after the lock below is released
+        std::shared_ptr<Capture> done;   // a finished capture on its way to a worker
         std::unique_lock<std::mutex> lock(mu_);
         ++presents_;
         const Phase phase = phase_.load();
@@ -635,7 +682,7 @@ private:
                 frameDraws_.clear();
                 pending_.push_back(std::move(frame));
             }
-            resolvePendingLocked(false);
+            resolvePendingLocked(false, trash);
             return;
         }
 
@@ -649,9 +696,10 @@ private:
 
         if (phase == Phase::Copying) {
             if (!copyListBuilt_) {
+                trash.draws.insert(trash.draws.end(), std::make_move_iterator(frameDraws_.begin()), std::make_move_iterator(frameDraws_.end()));
                 frameDraws_.clear();
                 // The last frames may still be waiting for their snapshot; one more present is given, then ranges are guessed.
-                resolvePendingLocked(presents_ - endedAt_ >= kSnapshotWaitPresents);
+                resolvePendingLocked(presents_ - endedAt_ >= kSnapshotWaitPresents, trash);
                 if (!pending_.empty()) return;
                 cap_->pieces.reserve(pieces_.size());
                 for (auto& kv : pieces_) {
@@ -669,13 +717,15 @@ private:
 
         // Phase::Reading
         if (!readBack(ctx.Get())) return;
-        // Everything is in plain memory now: drop every D3D reference on this thread, then let a worker do the rest.
-        for (auto& kv : cap_->buffers) { kv.second.buffer.Reset(); kv.second.staging.Reset(); }
-        for (auto& kv : cap_->textures) { kv.second.texture.Reset(); kv.second.staging.Reset(); }
-        std::shared_ptr<Capture> cap(cap_.release());
-        resetLocked();
+        // Everything is in plain memory now. The capture leaves the listener under the lock; its D3D
+        // references are dropped on this thread once the lock is released, then a worker does the rest.
+        done.reset(cap_.release());
+        resetLocked(trash);
         phase_.store(Phase::Processing);
         lock.unlock();
+        for (auto& kv : done->buffers) { kv.second.buffer.Reset(); kv.second.staging.Reset(); }
+        for (auto& kv : done->textures) { kv.second.texture.Reset(); kv.second.staging.Reset(); }
+        const std::shared_ptr<Capture> cap = done;
         jobs::run([this, cap] {
             std::string json;
             try {
@@ -798,6 +848,7 @@ private:
     std::atomic<Phase> phase_{Phase::Idle};
     std::mutex mu_;                       // everything below, except where noted
     std::unique_ptr<Capture> cap_;
+    std::mutex baselineMu_;               // only baseline_; taken after mu_ or alone, never held across a Release
     std::unordered_set<void*> baseline_;  // buffers drawn before the model appeared
     std::vector<RawDraw> frameDraws_;     // the model's draws in the frame being recorded
     std::deque<PendingFrame> pending_;    // frames waiting for capture/'s snapshot
@@ -845,6 +896,14 @@ void trialEnd(const std::string& modelPath) {
         listener().end(modelPath);
     } catch (...) {
         RTG_LOGE("trial", "assetEnd failed");
+    }
+}
+
+void trialAbort() {
+    try {
+        listener().abort();
+    } catch (...) {
+        RTG_LOGE("trial", "abort failed");
     }
 }
 

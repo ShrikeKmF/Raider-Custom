@@ -24,6 +24,9 @@ struct ShaderRecord {
     std::atomic<uint16_t> cbMask{0x3FFF};      // constant-buffer slots the shader declares (all, until reflection has run)
     std::atomic<uint32_t> srvMask{0xFFFF};     // texture slots the shader declares
     std::atomic<bool> cameraFields{false};     // table names view/proj/viewProj fields for this shader
+    // Constant buffers the table names a field in for this shader: bit (16 * stage + slot), stage 0 vs 1 ps 2 gs.
+    // These are the only ones copied per draw for the renderer; 0 while the table has no entry.
+    std::atomic<uint64_t> tableCb{0};
 };
 
 struct ResourceRecord {
@@ -90,6 +93,9 @@ ViewRecord* viewRecord(ID3D11View* view);
 uint32_t idOf(const PtrMap<IdRecord>& map, const void* object);   // 0 = unknown or null
 
 void markBackBuffer(ID3D11Resource* tex);
+// Records made at bind time for objects created while the hooks were not in (before init, or between a
+// shutdown and the next init). Once per object; the only allocation a state hook can cause.
+uint64_t recordsMadeAtBind();
 // Re-reads roles and camera fields from shaderTable() into every ShaderRecord. Call after the table changes.
 void refreshShaderRoles();
 // Bytes per pixel (or per 4x4 block when blockCompressed) of a DXGI format; 0 if not known here.

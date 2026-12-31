@@ -7,6 +7,8 @@ enum class Level { Debug, Info, Warn, Error };
 void init(const wchar_t* folder);   // called once from DllMain/extension init
 void write(Level lvl, const char* module, const char* fmt, ...);
 void flush();
+// Added by the core owner. For process exit only: writes what is buffered if that can be done without waiting, else nothing.
+void flushAtExit();
 }  // namespace rtg::log
 
 #define RTG_LOGD(mod, ...) ::rtg::log::write(::rtg::log::Level::Debug, mod, __VA_ARGS__)

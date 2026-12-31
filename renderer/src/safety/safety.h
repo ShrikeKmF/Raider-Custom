@@ -4,7 +4,8 @@
 
 namespace rtg::safety {
 enum class OffReason { None, BattlEye, UnknownGameVersion, UnknownMap, HookFailed, D3D12Unavailable, FeatureLevel, Crashed, UserOff };
-// Checks done once at load: BattlEye client module present -> refuse (no bypass, no hiding);
+// Checks done once at load: BattlEye client module present, or the game started through BattlEye's
+// launcher or with BattlEye on its command line -> refuse (no bypass, no hiding);
 // arma3_x64.exe version not in the supported list -> off.
 OffReason checkAtLoad();
 OffReason state();
@@ -28,6 +29,8 @@ bool battlEyePresent();           // BattlEye's client module is in this process
 void setRootFolder(const wchar_t* folder);
 // Written when cut-over starts changing what Arma draws, removed when it stops or the game exits normally.
 void setCrashMarker(bool present);
+// The same removal for process exit (DllMain): takes no lock, because a thread that held one may be gone.
+void clearCrashMarkerAtExit();
 // Called once on every trip, on the thread that tripped (which may be inside a D3D11 hook): only signal.
 using Notifier = void (*)(OffReason reason, const char* detail);
 void setNotifier(Notifier fn);

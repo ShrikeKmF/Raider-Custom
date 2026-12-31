@@ -10,10 +10,9 @@ if (!hasInterface) exitWith {};
 
 RTG_active = false;
 RTG_trialRunning = false;
-RTG_cutOver = false;
+RTG_shutdownDone = false;
 RTG_mapEncrypted = false;
 RTG_forcedKeys = [];
-RTG_forcedSeen = [];
 RTG_fovY = 1.2;
 RTG_sunDir = [0, 0, 1];
 RTG_scan = nil;
@@ -21,9 +20,10 @@ RTG_objState = createHashMap;
 // One array reused for every "frame" call: 19 values, see fn_frame.sqf.
 RTG_frameArgs = [];
 RTG_frameArgs resize 19;
-// Creator DLC that ships encrypted (EBO): model path prefixes and Steam app ids.
-// Same list as assets/blocklist.cpp. Not proven complete: docs/TESTING_C.md "Encrypted content".
-RTG_eboPrefixes = ["vn\", "gm\", "csla_", "csla\", "us85_", "afmc_", "lxws\", "spe\", "ww2\spe_", "lxrf\", "ef\", "lxef\"];
+// Model paths already put to the DLL's encrypted-content check ("mapCheck") in this mission.
+RTG_modelSeen = createHashMap;
+// Steam app ids of Creator DLC that ships encrypted (EBO), for getAssetDLCInfo. The list of model path
+// prefixes lives in the DLL only (assets/blocklist.cpp and ebo_blocklist.txt), asked through "mapCheck".
 RTG_eboAppIds = ["1227700", "1042220", "1294440", "1681170", "1175380", "2647760", "2647830"];
 
 // A session that crashed while the object distance was lowered: put the player's value back first.
@@ -44,7 +44,7 @@ if (_answer == "") exitWith {
     waitUntil {!isNull findDisplay 46};
     private _display = findDisplay 46;
     // Leaving the mission by any road (abort, kick, lost connection) closes this display.
-    _display displayAddEventHandler ["Unload", {["restore"] call RTG_fnc_ovd}];
+    _display displayAddEventHandler ["Unload", {call RTG_fnc_shutdown}];
     // Ctrl+Shift+F11 opens the settings page. Plain F11 switches old/new image and is read by the DLL.
     _display displayAddEventHandler ["KeyDown", {
         params ["", "_key", "_shift", "_ctrl"];
@@ -60,7 +60,6 @@ if (_answer == "") exitWith {
         _button ctrlCommit 0;
         _button ctrlAddEventHandler ["ButtonClick", {[ctrlParent (_this select 0)] call RTG_fnc_settings}];
     }] call BIS_fnc_addScriptedEventHandler;
-    if (RTG_active && RTG_cutOver) then {["apply"] call RTG_fnc_ovd};
 };
 
 if (_answer select [0, 4] == "off:") exitWith {
@@ -72,30 +71,37 @@ if (_answer != "ok") exitWith {
 };
 RTG_active = true;
 
-// The mod stays off on maps built from encrypted content: sample objects across the map once.
+// The mod stays off on maps built from encrypted content. Objects are sampled across the map once and
+// their model paths put to the DLL ("mapCheck": "ok" or "encrypted:<path>"); the map walk checks every
+// model it meets in the same way. Anything but "ok" switches the renderer off.
 private _step = worldSize / 9;
-private _encryptedHit = "";
+private _models = [];
 for "_ix" from 1 to 8 do {
     for "_iy" from 1 to 8 do {
-        private _objects = nearestTerrainObjects [[_ix * _step, _iy * _step], [], 150, false, true];
-        private _hit = (_objects select [0, 40]) findIf {_x call RTG_fnc_isEncrypted};
-        if (_hit >= 0) exitWith {_encryptedHit = (getModelInfo (_objects select _hit)) select 1};
+        {
+            private _model = (getModelInfo _x) select 1;
+            if (_model != "" && {!(_model in RTG_modelSeen)}) then {
+                RTG_modelSeen set [_model, true];
+                _models pushBack _model;
+            };
+        } forEach ((nearestTerrainObjects [[_ix * _step, _iy * _step], [], 150, false, true]) select [0, 40]);
     };
-    if (_encryptedHit != "") exitWith {};
 };
-if (_encryptedHit != "") exitWith {
+private _verdict = "ok";
+for "_i" from 0 to (count _models - 1) step 60 do {
+    if (_verdict == "ok") then {_verdict = ["mapCheck", _models select [_i, 60]] call RTG_fnc_ext};
+};
+if (_verdict != "ok") exitWith {
     RTG_mapEncrypted = true;
     RTG_active = false;
-    ["mapOff", [_encryptedHit]] call RTG_fnc_ext;
+    ["mapOff", [_verdict]] call RTG_fnc_ext;
     systemChat "RTG renderer is off until you restart the game: this map uses encrypted DLC content, which is never captured.";
-    diag_log text format ["[RTG renderer] encrypted map content found (%1); staying off", _encryptedHit];
+    diag_log text format ["[RTG renderer] map check answered '%1'; staying off", _verdict];
 };
 
-RTG_cutOver = (["get", ["cutOver"]] call RTG_fnc_ext) in ["1", "true"];
-
-// Settings forced by the server or the mission (fair play): applied before anything else runs.
-call RTG_fnc_slowTick;
-"RTG_renderer_forced" addPublicVariableEventHandler {call RTG_fnc_slowTick};
+// Settings forced by the server (fn_forced.sqf). Sent at every start, an empty list included, so what
+// the last server forced never carries over.
+call RTG_fnc_forcedSend;
 
 addMissionEventHandler ["EachFrame", {call RTG_fnc_frame}];
 
@@ -110,9 +116,10 @@ addMissionEventHandler ["ExtensionCallback", {
     if (_function == "log") then {diag_log text format ["[RTG renderer] %1", _data]};
 }];
 
-// However the mission ends, the player's own object distance comes back.
-addMissionEventHandler ["Ended", {["restore"] call RTG_fnc_ovd}];
-addMissionEventHandler ["MPEnded", {["restore"] call RTG_fnc_ovd}];
+// However the mission ends, the player's own object distance comes back and the DLL shuts down
+// (unhooks, frees everything). The next mission's init starts it again.
+addMissionEventHandler ["Ended", {call RTG_fnc_shutdown}];
+addMissionEventHandler ["MPEnded", {call RTG_fnc_shutdown}];
 
 call RTG_fnc_events;
 [] call RTG_fnc_mapScan;

@@ -29,28 +29,36 @@ void setAnswerStagingReads(bool on);
 using LuminanceProvider = bool (*)(float* luminanceOut);
 void setLuminanceProvider(LuminanceProvider fn);
 
-// Injection point. With some pass kinds blocked and others still drawn by Arma (sky, water, particles...),
-// the new image has to go under Arma's remaining 3D passes, not only under the interface. The function set
-// here is called on the immediate context just before the first main-view draw of a 3D pass kind that is
-// NOT blocked; it copies the renderer's colour and depth into the targets bound on ctx and returns true,
-// or returns false when it left the targets alone (wrong target, no fresh image); it is then asked again
-// at the next pass that qualifies. recordingFrame: the frame being recorded (the newest snapshot is one less).
+// Injection point. The function set here is called on the immediate context just before the first
+// main-view draw (colour target the size of the back buffer) of a 3D pass kind, blocked or not; it copies
+// the renderer's colour and depth into the targets bound on ctx and returns true, or returns false when it
+// left the targets alone (wrong target, no fresh image, the player switched to Arma's image); it is then
+// asked again at the next pass that qualifies. recordingFrame: the frame being recorded, the same number
+// composeBeforeUi gets later in that frame (the newest finished snapshot is one less).
 //
-// Arma's draws are only skipped while injection is proven to work, so a refusal cannot leave holes:
-//  - injection is attempted every frame while cut-over is on and something is blocked, skipping or not
-//    (the injected image is complete for the blocked kinds, so drawing it over Arma's own is harmless);
-//  - skipping starts after kWarmUpFrames injected frames in a row, and, if a ready function is set, only
-//    in frames it says yes to (asked once, when the frame starts, before any draw);
-//  - a frame that ends with draws skipped and nothing injected stops skipping at once and counts as a
-//    failure: skipping resumes after a cool-down and a new warm-up; the third failure unblocks every pass
-//    (the renderer must block again); kTripFailures failures trip safety for the session.
-// With no inject function nothing is ever skipped.
+// Arma's draws are only skipped while injection is proven to work:
+//  - injection is attempted every frame while cut-over is on and something is blocked, skipping or not;
+//  - a frame is a skipping frame only after kWarmUpFrames injected frames in a row, and only if at its start
+//    runtimeFlags().newImage and settings().cutOver are on, the renderer handles the view of the newest
+//    snapshot, and the ready function says an image is there;
+//  - in a skipping frame, a blocked draw into the main view (any target of back-buffer size) is skipped only
+//    after that frame's injection returned true, so a refusal leaves no hole on screen; blocked draws into
+//    other targets (shadow maps) are skipped from the start of the frame;
+//  - a refusal ends skipping for the rest of that frame;
+//  - draws recorded on deferred contexts are never skipped;
+//  - a skipping frame that ends with draws skipped and nothing injected is a failure, unless the player or
+//    the view asked for Arma's image meanwhile: skipping resumes after a cool-down and a new warm-up, the
+//    third failure unblocks every pass (the renderer must block again), kTripFailures failures trip safety.
+//    Failures are forgotten after 600 frames without one.
+// With no inject function or no ready function nothing is ever skipped.
 using InjectFn = bool (*)(ID3D11DeviceContext* immediate, uint64_t recordingFrame, PassKind nextArmaPass);
 void setInjectFunction(InjectFn fn);
-// Optional: "is an image ready to be injected in this frame?" Asked at Present, on Arma's render thread.
+// "Is an image ready to be injected in this frame?" Asked at Present, on Arma's render thread.
 using InjectReadyFn = bool (*)(uint64_t recordingFrame);
 void setInjectReadyFunction(InjectReadyFn fn);
 bool skippingNow();   // Arma's blocked draws are being skipped in the frame being recorded
+// Forgets what was learned (staging contents, warm-up). Only with listener callbacks stopped.
+void reset();
 
 struct Stats { uint64_t drawsSkipped = 0, queriesAnswered = 0, mapsAnswered = 0, stagingLearned = 0, framesInjected = 0, injectFailures = 0; };
 Stats stats();

@@ -3,6 +3,8 @@
 #include "hook/context_state.h"
 #include "core/log.h"
 #include <windows.h>
+#include <tlhelp32.h>
+#include <cwctype>
 #include <atomic>
 #include <cstdio>
 #include <mutex>
@@ -20,6 +22,45 @@ std::atomic<bool> g_crashedLastTime{false};
 std::mutex g_lock;   // strings below
 std::string g_detail, g_gameVersion;
 std::wstring g_markerPath;
+// The same path for process exit, where no lock may be taken: written once, then published by the flag.
+wchar_t g_exitMarkerPath[MAX_PATH * 2] = {};
+std::atomic<bool> g_exitMarkerSet{false};
+
+std::wstring lowered(std::wstring text) {
+    for (wchar_t& c : text) c = static_cast<wchar_t>(std::towlower(c));
+    return text;
+}
+
+// Image name of the process that started this one, lower case; empty if it has gone or cannot be read.
+std::wstring parentImageName() {
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return {};
+    const DWORD self = GetCurrentProcessId();
+    DWORD parent = 0;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry))
+        if (entry.th32ProcessID == self) { parent = entry.th32ParentProcessID; break; }
+    std::wstring name;
+    if (parent) {
+        entry.dwSize = sizeof(entry);
+        for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry))
+            if (entry.th32ProcessID == parent) { name = lowered(entry.szExeFile); break; }
+    }
+    CloseHandle(snapshot);
+    return name;
+}
+
+// Started by BattlEye's launcher, or with BattlEye named on the command line: BattlEye is about to load
+// even if its client module is not in the process yet. Either sign is enough; a false alarm only keeps
+// the renderer off.
+const char* battlEyeLaunchSign() {
+    if (parentImageName().find(L"battleye") != std::wstring::npos) return "the game was started by the BattlEye launcher";
+    const std::wstring commandLine = lowered(GetCommandLineW());
+    if (commandLine.find(L"battleye") != std::wstring::npos || commandLine.find(L"-bepath") != std::wstring::npos)
+        return "the game's command line names BattlEye";
+    return nullptr;
+}
 
 std::wstring moduleFolder() {
     HMODULE self = nullptr;
@@ -82,9 +123,10 @@ bool battlEyePresent() {
 
 OffReason checkAtLoad() {
     // BattlEye first, and nothing after it if found: no hooks, no threads, no files but the log line.
-    if (battlEyePresent()) {
+    const char* launchSign = battlEyePresent() ? "BEClient is loaded in this process" : battlEyeLaunchSign();
+    if (launchSign) {
         g_checked.store(true);
-        trip(OffReason::BattlEye, "BEClient is loaded in this process");
+        trip(OffReason::BattlEye, launchSign);
         return state();
     }
     const std::string version = exeVersion();
@@ -151,6 +193,10 @@ void setRootFolder(const wchar_t* folder) {
     std::lock_guard<std::mutex> guard(g_lock);
     if (!folder || !g_markerPath.empty()) return;
     g_markerPath = std::wstring(folder) + L"\\cutover_active.marker";
+    if (g_markerPath.size() < std::size(g_exitMarkerPath)) {
+        wmemcpy(g_exitMarkerPath, g_markerPath.c_str(), g_markerPath.size() + 1);
+        g_exitMarkerSet.store(true, std::memory_order_release);
+    }
     if (GetFileAttributesW(g_markerPath.c_str()) != INVALID_FILE_ATTRIBUTES) {
         g_crashedLastTime.store(true);
         DeleteFileW(g_markerPath.c_str());
@@ -167,6 +213,10 @@ void setCrashMarker(bool present) {
     } else {
         DeleteFileW(g_markerPath.c_str());
     }
+}
+
+void clearCrashMarkerAtExit() {
+    if (g_exitMarkerSet.load(std::memory_order_acquire)) DeleteFileW(g_exitMarkerPath);
 }
 
 void setNotifier(Notifier fn) { g_notifier.store(fn, std::memory_order_release); }

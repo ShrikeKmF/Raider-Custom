@@ -47,22 +47,31 @@ refuses to run, and the addon prints one chat line saying the renderer is off. T
 | `RTG_fnc_scanTile` | 4 | debug: scans one tile and reports it |
 | `RTG_fnc_events` | 4 | destroyed, hidden and replaced objects while the mission runs |
 | `RTG_fnc_assetTrial` | 5 | the capture trial, started by the player only |
-| `RTG_fnc_ovd` | 11 | lowers the object view distance and always puts the player's value back |
+| `RTG_fnc_ovd` | 11 | lowers the object view distance only while cut-over is really in effect, and always puts the player's value back |
 | `RTG_fnc_settings`, `RTG_fnc_settingsLoad` | 12 | the settings page (Esc menu button, or Ctrl+Shift+F11) |
-| `RTG_fnc_slowTick` | 11, 12 | server-forced settings, and the fallback check |
+| `RTG_fnc_slowTick` | 11 | once a second: object distance follows the DLL's `cutOverActive` |
+| `RTG_fnc_forced`, `RTG_fnc_forcedSend` | 12 | settings forced by the server |
+| `RTG_fnc_shutdown` | 12 | mission end: object distance back, DLL shut down until the next mission |
 | `RTG_fnc_status` | 12 | shows the DLL's status JSON |
 
 ## For mission makers and admins
 
-To make every client use the same values (fair play), publish from the server:
+To make every client use the same values (fair play), run this **on the server**:
 
 ```sqf
-RTG_renderer_forced = [["cutOver", false], ["quality", 1]];
-publicVariable "RTG_renderer_forced";
+[[["cutOver", false], ["quality", 1]]] remoteExec ["RTG_fnc_forced", 0, true];   // true: also for late joiners
+[[]] remoteExec ["RTG_fnc_forced", 0, true];                                      // lift them again
 ```
 
-Keys are the DLL's setting names: `enabled`, `newImage`, `probeOnly`, `cutOver`, `quality` (0 to 2).
-A forced setting is greyed out on the client's settings page.
+- Keys: `quality` (0 to 2), `cutOver`, `newImage`, and `enabled`, which can only be forced **off**
+  (`["enabled", false]`). An admin can switch the mod off for everyone, never on.
+- Only the server is listened to. A client accepts the call only when it was remote-executed by the
+  server (owner 2); the same call from another client is dropped and written to that client's RPT.
+- Forced values are kept in the DLL's memory for the session with that server. They are never written
+  to the player's settings file, and are cleared at the start of the next mission.
+- A forced setting is greyed out on the client's settings page.
+- The addon's config lists `RTG_fnc_forced` in `CfgRemoteExec`, so missions that only allow named
+  functions let it through.
 
 ## Numbers sent to the DLL
 

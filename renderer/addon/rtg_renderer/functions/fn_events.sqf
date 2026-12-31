@@ -11,14 +11,14 @@
       - Hiding (hideObjectGlobal, the Eden "hide terrain objects" module) raises no event at all.
       - "Killed" and "HandleDamage" handlers can be put on a terrain object one at a time, which is no use
         for a million objects.
-    So there is also a slow rescan around the camera every few seconds that compares each object's hidden
-    and destroyed state with what was last sent. It is the safety net for everything events miss.
+    So there is also a slow rescan around the camera, spread over the frames (one 100 m cell a frame,
+    about a millisecond of comparing), that checks each object's hidden and destroyed state against what
+    was last sent. It is the safety net for everything events miss.
 
     Changes are reported by model path and position, the same identity the map scan sent.
 */
 RTG_placed = [];
 RTG_rescanQueue = [];
-RTG_rescanNext = 0;
 
 // Sends one object's state if it differs from what the DLL was last told. State: 1 hidden + 2 destroyed.
 RTG_fnc_reportState = compileFinal '
@@ -58,30 +58,44 @@ addMissionEventHandler ["EntityKilled", {
     };
 }];
 
-// The slow rescan. Called from the frame handler through this mission event handler so it keeps to
-// a small share of each frame: collect every 5 seconds, then compare 50 objects a frame.
+// The slow rescan: the 600 m square around the camera, cut into 36 cells of 100 m. Each frame at most
+// one cell is asked for (a small nearestTerrainObjects call) and objects are compared for about a
+// millisecond; a full round takes a second or two, with no single expensive frame.
+RTG_rescanCell = 0;
 addMissionEventHandler ["EachFrame", {
     if (!RTG_active || {!isNil "RTG_scan"}) exitWith {};
-    if (count RTG_rescanQueue == 0) exitWith {
-        if (diag_tickTime < RTG_rescanNext) exitWith {};
-        RTG_rescanNext = diag_tickTime + 5;
-        RTG_rescanQueue = nearestTerrainObjects [positionCameraToWorld [0, 0, 0], [], 300, false, true];
-        // Mission-placed objects that have been deleted since they were sent: reported hidden.
-        {
-            _x params ["_object", "_entry"];
-            if (isNull _object) then {
-                "rtg_renderer" callExtension ["mapChange", _entry + [5]];
-                RTG_placed set [_forEachIndex, 0];
-            };
-        } forEach RTG_placed;
-        RTG_placed = RTG_placed - [0];
+    private _deadline = diag_tickTime + 0.001;
+    if (count RTG_rescanQueue == 0) then {
+        if (RTG_rescanCell == 0) then {
+            // Once a round: mission-placed objects that have been deleted since they were sent are reported hidden.
+            {
+                _x params ["_object", "_entry"];
+                if (isNull _object) then {
+                    "rtg_renderer" callExtension ["mapChange", _entry + [5]];
+                    RTG_placed set [_forEachIndex, 0];
+                };
+            } forEach RTG_placed;
+            RTG_placed = RTG_placed - [0];
+        };
+        private _camera = positionCameraToWorld [0, 0, 0];
+        private _centre = [
+            (floor ((_camera select 0) / 100) + (RTG_rescanCell % 6) - 2.5) * 100,
+            (floor ((_camera select 1) / 100) + (floor (RTG_rescanCell / 6)) - 2.5) * 100
+        ];
+        RTG_rescanCell = (RTG_rescanCell + 1) % 36;
+        // The circle around a 100 m cell; neighbours overlap a little, which only costs a repeat compare.
+        RTG_rescanQueue = nearestTerrainObjects [_centre, [], 71, false, true];
     };
-    private _count = 50 min count RTG_rescanQueue;
     private _nothingKnown = count RTG_objState == 0;
-    {
-        private _state = ([0, 1] select (isObjectHidden _x)) + ([0, 2] select (damage _x >= 1));
+    private _done = 0;
+    private _count = count RTG_rescanQueue;
+    // At least 10 a frame, so the round still moves when the clock's steps are coarser than the budget.
+    while {_done < _count && {_done < 10 || {diag_tickTime < _deadline}}} do {
+        private _object = RTG_rescanQueue select _done;
+        _done = _done + 1;
+        private _state = ([0, 1] select (isObjectHidden _object)) + ([0, 2] select (damage _object >= 1));
         // Nothing changed so far and this object is as the map has it: the common case, no lookup needed.
-        if (_state != 0 || {!_nothingKnown}) then {[_x, _state] call RTG_fnc_reportState};
-    } forEach (RTG_rescanQueue select [0, _count]);
-    RTG_rescanQueue deleteRange [0, _count];
+        if (_state != 0 || {!_nothingKnown}) then {[_object, _state] call RTG_fnc_reportState};
+    };
+    RTG_rescanQueue deleteRange [0, _done];
 }];

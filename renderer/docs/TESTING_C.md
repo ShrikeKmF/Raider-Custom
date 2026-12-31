@@ -60,8 +60,9 @@ Known limits to check during this test:
    (the ruin). Write down whether `BuildingChanged` fired, and whether `EntityKilled` fired as well.
 2. Knock a tree over with a vehicle, and a wall, and a street lamp. Write down which of them
    `EntityKilled` reports (this is the unknown listed in `fn_events.sqf`), and how long the rescan near
-   the camera takes to report the rest (it should be within 5 seconds, within 300 m).
-3. `hideObjectGlobal` on a house from the debug console: reported within 5 seconds near the camera.
+   the camera takes to report the rest (a round of the rescan is 36 frames or a little more, within
+   about 300 m). Check with the probe's timings that no frame in the round stands out.
+3. `hideObjectGlobal` on a house from the debug console: reported within a couple of seconds near the camera.
 4. A mission using the Eden "hide terrain objects" module far from the player: the state sweep after a
    cached start must report those objects; time how long the sweep takes to reach them.
 5. Restart the mission: every change is forgotten (the cache file never stores mission state).
@@ -126,24 +127,38 @@ Not done yet: flat billboards (impostors) for distant trees. There is a TODO in
 The rule: nothing from an encrypted (EBO) addon is captured or cached, and the mod stays off on maps
 built from such content. What is actually checked, and the gap:
 
-- SQF cannot see an addon's file extension, and level 1 does not read Arma's files or memory. So both
-  sides use a list of model path prefixes of Creator DLC known to ship encrypted (`fn_init.sqf` and
-  `assets/blocklist.cpp`), and SQF also checks `getAssetDLCInfo` against those DLCs' Steam app ids.
-- The list was written from memory of each DLC's folder names and has not been checked against an
-  installed game. An encrypted addon with a prefix not on the list would be captured. That is the gap.
+- Level 1 cannot see which file a model came from: SQF has no command for it, and Arma's files and
+  memory are not read. The DLL holds a list of model path prefixes of Creator DLC known to ship
+  encrypted (`assets/blocklist.cpp`), extended by `<profile>\rtg_renderer\ebo_blocklist.txt`. SQF has
+  no list of its own: it asks the DLL (`mapCheck`) for the models it samples at mission start and for
+  every model the map walk meets, and for objects also asks `getAssetDLCInfo` for those DLCs' app ids.
+- The DLL enforces it by itself as well: the map database drops objects with a listed model path
+  (never stored, never written to the cache file, and left out when an older cache file is loaded);
+  the asset cache refuses to bind such a model, and at every start deletes the mesh and texture files
+  of models that have since been listed; the capture trial refuses to start for one and checks again
+  before it stores anything.
+- **Textures are judged by model path only.** A texture has no path at the Direct3D level. It counts
+  as encrypted when the model it was captured with is. A texture file shared by a listed and an
+  unlisted model is kept, for the unlisted one.
+- The built-in list was written from memory of each DLC's folder names and has not been checked against
+  an installed game. An encrypted addon with a prefix not on the list would be captured. That is the gap.
 - To close it by hand: in the game folder list every `*.ebo` file (`dir /s /b *.ebo`). For each DLC
   folder that has any, load one of its objects in the editor, run `getModelInfo cursorObject`, and
-  compare the start of the path with the list. Add missing prefixes to both lists, or to
-  `<profile>\rtg_renderer\ebo_blocklist.txt` (one prefix a line, picked up at the next start; models
-  already cached under that prefix are dropped from use).
+  compare the start of the path with the list. Add missing prefixes to `ebo_blocklist.txt` (one prefix a
+  line, read at each mission start) and to `assets/blocklist.cpp`.
 
 Tests:
-1. With S.O.G. Prairie Fire loaded, start a mission on Cam Lao Nam: chat says the renderer is off
-   because of encrypted content; no models are queued for the trial; `cache\assets` gets no new files.
-2. On Altis with the DLC loaded, place a Prairie Fire building in the editor: it is not sent as a
-   mission object, and `"vn\..." call RTG_fnc_isEncrypted` is true.
+1. With S.O.G. Prairie Fire loaded, start a mission on Cam Lao Nam: chat says the renderer is off until
+   the game is restarted; no models are queued for the trial; `cache\assets` gets no new files and no
+   `.mapdb` file is written.
+2. On Altis with the DLC loaded, place a Prairie Fire building in the editor: the log's object count does
+   not include it, and `"vn\..." call RTG_fnc_isEncrypted` is true.
 3. In the log, `refused: encrypted content` appears if a trial is started by hand for such a model:
    `["assetBegin", ["vn\some\model.p3d"]] call RTG_fnc_ext`.
+4. Purge: capture a vanilla model, note its files in `cache\assets`, add its path prefix to
+   `ebo_blocklist.txt`, start a mission. The log says one model dropped and how many files were deleted;
+   the files are gone; the map log says how many cached objects were left out, and the `.mapdb` file is
+   written again without them. Remove the line afterwards.
 
 ## Package 10: view modes
 
@@ -190,20 +205,27 @@ night against the DLL's value from Arma's constants once known. The SQF value is
 
 ## Package 11 (SQF side): object view distance
 
-1. Note your object view distance (video options). Turn cut-over on. The RPT says
-   `object distance 2500 -> 800 (saved for restore)`; `getObjectViewDistance` shows the lower value.
-2. Turn cut-over off: restored at once.
-3. Turn it on, end the mission normally: restored. Repeat with abort from the Esc menu, with a
-   multiplayer mission ending, and with being kicked from a server.
-4. **Crash case.** Turn it on, then kill `arma3_x64.exe` from Task Manager. Start the game, start any
-   mission: a chat line says the object view distance was restored, and the value is your own again.
-5. Fallback: force a fallback (engineer A's test switch, or unplug the shared texture by resizing the
-   window repeatedly if that trips it). Within two seconds the distance is restored and a chat line
-   says the renderer fell back.
-6. Collision: with cut-over on, drive into a house 1500 m from where you started. It must stop the
-   car (nothing is ever hidden with `hideObject`).
+The distance is lowered only while the DLL answers `"1"` to `["get", ["cutOverActive"]] call RTG_fnc_ext`
+(renderer running, view handled, Arma's draws really being skipped). The cut-over setting alone does
+not lower it. It is checked about once a second.
 
-## Package 12 (SQF side): settings, forced settings, BattlEye
+1. Note your object view distance (video options). Turn cut-over on while the new image is NOT in
+   effect (F11 on Arma's image, or no shader table yet): `getObjectViewDistance` must stay your own value.
+2. With cut-over really in effect (`cutOverActive` is `"1"`): within a second the RPT says
+   `object distance 2500 -> 800 (saved for restore)`.
+3. Each of these must bring your own value back within about a second: F11 to Arma's image; opening the
+   map; looking through a scope (a view the renderer does not handle); switching cut-over off;
+   switching the renderer off. Going back the other way lowers it again.
+4. End the mission normally: restored. Repeat with abort from the Esc menu, with a multiplayer mission
+   ending, and with being kicked from a server.
+5. **Crash case.** With the distance lowered, kill `arma3_x64.exe` from Task Manager. Start the game,
+   start any mission: a chat line says the object view distance was restored, and the value is your own.
+6. Fallback: force a fallback (engineer A's test switch). Within a second the distance is restored and
+   a chat line says the renderer fell back.
+7. Collision: with the distance lowered, drive into a house 1500 m from where you started. It must stop
+   the car (nothing is ever hidden with `hideObject`).
+
+## Package 12 (SQF side): settings, forced settings, shutdown, BattlEye
 
 Settings page:
 1. Esc menu has an "RTG RENDERER" button at the bottom left; Ctrl+Shift+F11 opens the same page.
@@ -211,13 +233,29 @@ Settings page:
    the values are still there after restarting the game.
 3. "Status" shows the JSON. The page shows the log path.
 
-Admin forced settings:
+Shutdown and restart:
+1. End a mission (and separately: abort it, get kicked). The RPT says `shutdown sent` once; the DLL log
+   shows it unhooking. The main menu runs at Arma's normal frame rate.
+2. Start another mission in the same game session: `init` answers `ok` again, the map comes from the
+   cache, and the new image works as before. Repeat five times and watch memory use for a leak.
+3. End a mission in the middle of a capture trial and of a map scan: no crash, and both can be started
+   again in the next mission.
+
+Admin forced settings (only the server can force):
 1. On a dedicated server (or host), run
-   `RTG_renderer_forced = [["cutOver", false], ["quality", 1]]; publicVariable "RTG_renderer_forced";`
-2. Every client gets a chat line naming the forced settings within two seconds; those controls are
-   greyed out; `["cutOver", true] call RTG_fnc_set` returns false and changes nothing.
+   `[[["cutOver", false], ["quality", 1]]] remoteExec ["RTG_fnc_forced", 0, true];`
+2. Every client gets a chat line naming the forced settings; those controls are greyed out;
+   `["cutOver", true] call RTG_fnc_set` returns false; `["get", ["cutOver"]] call RTG_fnc_ext` is `"0"`.
 3. A client that joins later (JIP) gets the same values at start.
-4. Publish `[]`: the controls are free again (the values stay as they were).
+4. From a **client**, run the same `remoteExec` line (and `[[["quality", 2]]] call RTG_fnc_forced`):
+   nothing changes on any machine, and the receiving clients' RPT says
+   `forced settings ignored: not from the server`.
+5. `[[["enabled", true]]]` from the server changes nothing (the DLL only accepts forcing it off);
+   `[[["enabled", false]]]` switches the mod off on every client.
+6. `[[]] remoteExec ["RTG_fnc_forced", 0, true];` lifts them: the controls are free again.
+7. **Forced values do not persist.** Leave the server, start a single-player mission: the player's own
+   values are back (`get` shows them, the page is not greyed out), and `settings.ini` in the profile's
+   `rtg_renderer` folder never contained the forced values.
 
 BattlEye:
 1. Start the game with BattlEye on. Expect one chat line: the renderer is off because the DLL did not

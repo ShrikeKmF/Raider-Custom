@@ -11,8 +11,12 @@ All files are under `<profile>\rtg_renderer\` (`Documents\Arma 3\` for the defau
 
 ## 0. Before the first run
 
-1. BattlEye off (launcher: untick BattlEye). With BattlEye on the DLL either is blocked by BattlEye or
-   refuses by itself; neither is a fault.
+1. BattlEye off (launcher: untick BattlEye). **Never start the game with BattlEye while this mod is
+   loaded, and never join a BattlEye server from a session that has it loaded: unload the mod first.**
+   The DLL refuses to start when BattlEye's client module is in the process, when the game was started by
+   `arma3battleye.exe`, or when the command line names BattlEye, and it takes its hooks out within half a
+   second if BattlEye's module appears later. That is a last line of defence, not a licence to try: the
+   half second is real, and what BattlEye makes of a hooked game in that time is not ours to decide.
 2. Put `rtg_renderer_x64.dll`, `supported_versions.txt` and the Agility SDK files next to each other in
    the mod folder.
 3. Start the game once. `init` answers `off:this Arma 3 version is not in supported_versions.txt` and
@@ -105,8 +109,14 @@ Three measurements, in this order:
    renderer running, repeat the benchmark and compare with (a). The recorder's cost grows with draws and
    with constant-buffer uploads per frame; `probe_*.csv` gives both counts (`draws`, `buffer_writes`).
 
-If (3) is over budget, the first things to try are in the report to the lead: recording constant buffers
-only for slots the table names, and not recording passes the renderer does not use.
+With the renderer running, only the constant buffers the shader table names a field in are copied per
+draw (none while the table is empty); probe samples still copy every declared slot.
+
+In every mode one frame in 32 is timed call by call, and `status` → `timings.hookMsMainThread`
+(`hookMsOtherThreads`, `hookTimedFrame`) gives our own time inside Arma's D3D11 calls for the newest such
+frame. It includes part of the timing's own cost (four counter reads per call), so it is an upper bound;
+timing every frame would cost more than the hooks do. `counts.recordsMadeAtBind` counts objects first seen
+when bound (made while the hooks were out); it should stop rising a few seconds after `init`.
 
 Also check once: `rtg_renderer.log` line "context methods: N use the same function for immediate and
 deferred contexts, M have their own", and that no "shares its function with another method" error is
@@ -133,26 +143,44 @@ Needs: a version marked `full`, a confirmed table, the renderer drawing at least
 7. Kill the game from Task Manager while cut-over is on. Start again: the log says "the last session ended
    while cut-over was on", `get crashedLastTime` answers `1`, and SQF puts the view distance back.
 
-Not built yet: an image with some kinds blocked and others (sky, water, particles) still drawn by Arma
-needs the new image put under those passes. The call point exists (`cutover::setInjectFunction`); the
-copy itself is the shell's and is not written.
+8. What `status` → `cutOver` must show: `active` (the same as `get cutOverActive`) is 1 only while Arma's
+   draws are really being skipped. It needs three injected frames in a row first, and goes to 0 when F11
+   shows Arma's image, when the view is one the renderer does not handle, or when an image is not ready;
+   through such stand-downs shorter than two seconds it stays 1 so the view distance is not flipped.
+   `injectFailures` must stay 0. Each failure is a log line "draws were skipped but the new image was not
+   injected"; the third unblocks every pass, the eighth switches the renderer off for the session.
+9. Hold F11 down, tap it quickly, open and close the map, look through optics: at no time may anything be
+   missing from the screen. Blocked draws into the main view are only dropped after that frame's image
+   went in; what can still be wrong for one frame after a failure is shadows (shadow-map draws are dropped
+   from the start of the frame).
+
+Known limits, by design until measured: draws Arma records on deferred contexts are never skipped, and
+with Arma's render scale not at 100 % nothing is recognised as the main view, so cut-over stays inactive.
 
 ## 5. Safety (package 12)
 
 | Test | Expected |
 |---|---|
-| Start with BattlEye on | DLL not loaded, or `init` → `off:BattlEye is running...`; no `hooks installed` line in the log |
+| Start with BattlEye on (do this once, on purpose, offline) | DLL not loaded, or `init` → `off:BattlEye is running...` with "started by the BattlEye launcher" or "BEClient is loaded" in the log; no `hooks installed` line |
 | Version not listed | `off:this Arma 3 version is not in supported_versions.txt`; no hooks |
 | `supported_versions.txt` missing | same, plus a warning in the log |
-| `enabled = 0` | `get state` → `off:switched off in the settings`; no hooks |
+| `enabled = 0` at start | `get state` → `off:switched off in the settings`; no hooks |
+| `set enabled 0` while running, then `1` | log "stopped: hooks out, renderer released", frame time equals the unmodded game; then "hooks installed" and "renderer started" again |
+| `force [["enabled","0"]]`, then `force []` | the same stop and start; `settings.ini` unchanged; `force [["enabled","1"]]` is ignored with a warning |
+| Profile name with `\`, `/`, `:` or `..`, or a profile whose folder is not found | `init` → `off:could not find the profile folder`; no file is written anywhere |
 | Corrupt `shader_table_*.json` | error with a line number in the log; renderer draws nothing; original image |
 | Graphics card without feature level 12_0 (or rename `D3D12Core.dll`) | `off:Direct3D 12 could not be started` (or the feature message); hooks removed; game plays normally |
 | Alt-tab, change resolution, windowed ↔ fullscreen, several times | keeps working; log shows no error |
-| Join a BattlEye server from a non-BattlEye session | within 2 s: `off:BattlEye is running`, hooks removed |
-| `callExtension ["shutdown", []]` | log "hooks removed"; frame time equals the unmodded game |
+| `callExtension ["shutdown", []]` at any time, also twice, also before `init` | log "stopped: hooks out, renderer released"; frame time equals the unmodded game |
+| Ten missions in a row (`shutdown` at each end, `init` at each start) | every start logs "hooks installed"; memory does not climb from mission to mission |
+| Quit the game from the menu, with Alt+F4, and from the mission, each with the renderer running | the process ends at once: no hang, no crash dialog, no `cutover_active.marker` left |
 | Any trip while playing | chat line from SQF, original image from the next frame, `get state` gives the reason, the game does not stutter or crash |
 
-After any "off", the session stays off until the game is restarted; that is intended.
+After a safety "off" (anything but `enabled = 0` or a forced off), the session stays off until the game is
+restarted; that is intended.
+
+The log never holds an absolute path or the profile's name; `get logPath` answers
+`<profile>\rtg_renderer\rtg_renderer.log` for the same reason.
 
 With ReShade, the Steam overlay, OBS or MSI Afterburner running, repeat "start" and "alt-tab": these also
 hook Present, and the combination is untested.

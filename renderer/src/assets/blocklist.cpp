@@ -3,6 +3,7 @@
 // path prefixes known to belong to encrypted Creator DLC, plus a text file the group can extend.
 // The list is a best effort, not a proof: see docs/TESTING_C.md "Encrypted content".
 #include "assets/asset_cache.h"
+#include "world/cache_file.h"
 #include "world/map_db.h"
 #include "core/log.h"
 #include <windows.h>
@@ -82,7 +83,7 @@ void loadEncryptedBlocklist(const std::wstring& file) {
         if (line.empty() || line[0] == '#' || line[0] == ';') continue;
         prefixes.push_back(normaliseModelPath(line));
     }
-    RTG_LOGI("assets", "%zu extra encrypted-content prefixes from %ls", prefixes.size(), file.c_str());
+    RTG_LOGI("assets", "%zu extra encrypted-content prefixes from %s", prefixes.size(), cachefile::logName(file).c_str());
     Blocklist& b = blocklist();
     std::unique_lock lock(b.mu);
     b.extra = std::move(prefixes);

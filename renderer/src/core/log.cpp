@@ -79,4 +79,11 @@ void flush() {
     flushLocked();
     ReleaseSRWLockExclusive(&g_lock);
 }
+
+void flushAtExit() {
+    // The other threads are gone; one of them may have been stopped while it held the lock. Never wait for it.
+    if (!TryAcquireSRWLockExclusive(&g_lock)) return;
+    flushLocked();
+    ReleaseSRWLockExclusive(&g_lock);
+}
 }  // namespace rtg::log

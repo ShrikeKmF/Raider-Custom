@@ -17,6 +17,8 @@ Mode mode();
 void setFullEvery(uint32_t n);
 
 void install();   // adds the recorder to the hooks; idempotent
+// Takes the recorder out and forgets the open frame and every recorded command list. Only with listener
+// callbacks stopped (hook::pauseListeners returned true).
 void remove();
 
 // Latest state from SQF (ext command "frame"); copied into the snapshot being written at Present.
@@ -65,11 +67,23 @@ struct FrameStats {
     // Timed frames only. "d3d" = inside hooked calls including Arma's own D3D11 work; "hook" = our share of it.
     double d3dMsImmediate = 0, d3dMsDeferred = 0, hookMsImmediate = 0, hookMsDeferred = 0;
     uint32_t callsImmediate = 0, callsDeferred = 0, deferredContexts = 0;
+    // In every mode one frame in kTimingEvery is timed (timing every call of every frame would cost more
+    // than the hooks themselves). These are from the newest timed frame, whichever frame this is:
+    // our own time inside hooked calls on Arma's render thread, and on its other threads together.
+    uint64_t hookTimedFrame = 0;
+    double hookMsMainThread = 0, hookMsOtherThreads = 0;
 };
+constexpr uint32_t kTimingEvery = 32;
 FrameStats lastStats();
 uint64_t currentFrame();   // number of the frame being recorded
 // For listeners that run after the recorder, on the immediate context's thread only:
 bool currentFrameSampled();      // the frame being recorded is a probe sample (full records + call timing)
 uint32_t currentDrawOrdinal();   // draws of this frame so far, in submission order
+// True when a target of this size is the main view: the size of the back buffer. A PiP or reflection
+// target is smaller. Any thread. (With Arma's render scale not at 100 % the 3D scene has its own size
+// and nothing is taken for the main view.)
+bool isMainViewSize(uint32_t width, uint32_t height);
+// The same test for a texture (an ID3D11Resource* as bound behind a render target view) the hooks know.
+bool isMainViewTarget(void* colorResource);
 
 }  // namespace rtg::capture
