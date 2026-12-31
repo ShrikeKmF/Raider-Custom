@@ -24,12 +24,19 @@ class Extended_InitPost_EventHandlers
             init = "(_this select 0) allowCrewInImmobile true;";
         };
     };
-    // RTG prefab units put on their role kit
+};
+
+// Runs when each unit is created, before Eden attributes and the init box,
+// so a loadout set in the editor or init box still wins
+class Extended_Init_EventHandlers
+{
+    // RTG prefab units put on their role kit (again on respawn)
     class rtg_b_soldier_base
     {
         class RTG_RoleKit
         {
             init = "_this call rtg_fnc_unitInit;";
+            onRespawn = 1;
         };
     };
     class rtg_i_soldier_base
@@ -37,6 +44,7 @@ class Extended_InitPost_EventHandlers
         class RTG_RoleKit
         {
             init = "_this call rtg_fnc_unitInit;";
+            onRespawn = 1;
         };
     };
 };
