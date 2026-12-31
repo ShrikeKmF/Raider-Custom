@@ -72,7 +72,8 @@ class RTGRA {
 		class PSG  { name = "Platoon SGT";       description = "Platoon second in command. Long-range radio, M320."; icon = "\A3\ui_f\data\map\vehicleicons\iconManLeader_ca.paa";    groups[] = {"COMMON","IFAK","RIFLES","LEAD","GL","LR_RADIO"}; };
 		class PMED { name = "Platoon Medic";     description = "Platoon medic. Full KAT medical."; icon = "\A3\ui_f\data\map\vehicleicons\iconManMedic_ca.paa";     groups[] = {"COMMON","IFAK","RIFLES","MEDIC"}; };
 		class UAV  { name = "Drone Operator";    description = "Raven, Black Hornet and Drone40, UAV terminal."; icon = "\A3\ui_f\data\map\vehicleicons\iconMan_ca.paa";          groups[] = {"COMMON","IFAK","RIFLES","UAV","DRONES_LIGHT","DESIGNATOR"}; };
-		class PIL  { name = "Pilot";             description = "Firebrand. Flight helmets and coveralls, long-range radio."; icon = "\A3\ui_f\data\map\vehicleicons\iconMan_ca.paa";          groups[] = {"COMMON","IFAK","RIFLES","PILOT","LR_RADIO"}; };
+		class PIL  { name = "Pilot";             description = "Firebrand. Flight helmet, coveralls, compact carbine, long-range radio, toolkit."; icon = "\A3\ui_f\data\map\vehicleicons\iconMan_ca.paa"; groups[] = {"COMMON","IFAK","RIFLES","PILOT","LR_RADIO","VEHICLE_TOOLS"}; };
+		class CRW  { name = "Crewman";           description = "Vehicle crew (ISV). Crew helmet, compact carbine, toolkit."; icon = "\A3\ui_f\data\map\vehicleicons\iconManEngineer_ca.paa"; groups[] = {"COMMON","IFAK","RIFLES","CREW","VEHICLE_TOOLS"}; };
 	};
 
 	// ------------------------------------------------------------------ ELEMENTS (only used when slotLimits = 1)
@@ -80,7 +81,7 @@ class RTGRA {
 		class OPEN {
 			name = "Any group";
 			callsigns[] = {};
-			class Slots { SC=-1; TL=-1; AR=-1; MAT=-1; MED=-1; AB=-1; PC=-1; PSG=-1; PMED=-1; UAV=-1; PIL=-1; };
+			class Slots { SC=-1; TL=-1; AR=-1; MAT=-1; MED=-1; AB=-1; PC=-1; PSG=-1; PMED=-1; UAV=-1; PIL=-1; CRW=-1; };
 		};
 	};
 };
