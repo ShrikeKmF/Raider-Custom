@@ -38,5 +38,5 @@
     #include "\rtgCustomContent\Config\Equipment\Vests\EF.hpp"
 
     // Weapons
-    #include "\rtgCustomContent\Config\Weapons\XM7.hpp"
+    #include "\rtgCustomContent\Config\Weapons\xm7.hpp"
 };

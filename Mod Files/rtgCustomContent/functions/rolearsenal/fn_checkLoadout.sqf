@@ -38,8 +38,8 @@ private _countSpare = {
 };
 
 ([primaryWeapon player] call _countSpare) params ["_mags", "_belts"];
-if (_mags > RTGRA_maxRifleMags) then { _issues pushBack format ["%1 spare rifle mags (max %2)", _mags, RTGRA_maxRifleMags] };
-if (_belts > RTGRA_maxBelts) then { _issues pushBack format ["%1 spare belts (max %2)", _belts, RTGRA_maxBelts] };
+if (_mags > RTGRA_maxRifleMags && {!(_role getOrDefault ["noAmmoLimit", false])}) then { _issues pushBack format ["%1 spare rifle mags (max %2)", _mags, RTGRA_maxRifleMags] };
+if (_belts > RTGRA_maxBelts && {!(_role getOrDefault ["noAmmoLimit", false])}) then { _issues pushBack format ["%1 spare belts (max %2)", _belts, RTGRA_maxBelts] };
 
 if (_roleId == "MAT") then {
 	([secondaryWeapon player] call _countSpare) params ["_rounds", "_big"];

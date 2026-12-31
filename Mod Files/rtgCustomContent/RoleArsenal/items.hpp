@@ -5,7 +5,7 @@
 	// Only shown when a role's ItemGroup lists them (radios, radio bags, UAV gear, drones, medical packs)
 	listedOnly[] = {
 		"TFAR_rt1523g*","TFAR_anprc155*","TFAR_mr3000*","rtg_ANPRC155*","*UavTerminal*","*UAV*","GX_DEPLOYABLE_*",
-		"RTG_MedicalBackpack_*","MCC_OGL_*","MCC_*_OGL_*"
+		"RTG_MedicalBackpack_*","MCC_OGL_*","MCC_*_OGL_*","GX_1RND_DRONE40_*"
 	};
 	fictionalWeapons[] = {
 		"arifle_MX*","arifle_Katiba*","arifle_CTAR*","arifle_ARX*","arifle_SDAR*","hgun_PDW2000*",
