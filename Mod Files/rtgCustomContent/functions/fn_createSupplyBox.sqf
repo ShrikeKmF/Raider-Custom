@@ -25,6 +25,7 @@ if (isNull _box) then {
     private _spot = _pos findEmptyPosition [2, 15, _cls];
     if (_spot isEqualTo []) then { _spot = _pos };
     _box = createVehicle [_cls, _spot, [], 0, "CAN_COLLIDE"];
+    _box setDir (getDir player);
 };
 if (isNull _box) exitWith { objNull };
 
@@ -39,7 +40,9 @@ if (getNumber (_def >> "keepCargo") != 1) then {
     { _x params ["_c", "_n"]; _box addWeaponCargoGlobal [_c, _n] } forEach getArray (_def >> "weapons");
 };
 
-// One cargo slot, and carry/drag whatever it weighs
-[_box, 1] call ace_cargo_fnc_setSize;
-_box setVariable ["ace_dragging_ignoreWeightCarry", true, true];
+// Supply crates: one cargo slot, and carry/drag whatever they weigh. keepCargo boxes (wheels) keep their own settings.
+if (getNumber (_def >> "keepCargo") != 1) then {
+    [_box, 1] call ace_cargo_fnc_setSize;
+    _box setVariable ["ace_dragging_ignoreWeightCarry", true, true];
+};
 _box
