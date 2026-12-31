@@ -16,4 +16,5 @@
     #include "\rtgCustomContent\Config\Magazines\Misc Magazines.hpp"
     #include "\rtgCustomContent\Config\Magazines\Pistol Magazines.hpp"
     #include "\rtgCustomContent\Config\Magazines\Shotgun Magazines.hpp"
+    #include "\rtgCustomContent\Config\FIM92J\magazines.hpp"
 };

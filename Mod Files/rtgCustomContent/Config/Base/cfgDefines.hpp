@@ -142,9 +142,11 @@
 	class TransportWeapons { \
 		TRANSPORT_WEAPON(ACE_csw_staticATCarry, 1) \
 		TRANSPORT_WEAPON(ACE_csw_m3CarryTripod, 1) \
+		TRANSPORT_WEAPON(rtgsst_weap_fim92j, 1) \
 	}; \
 	class TransportMagazines { \
 		TRANSPORT_MAGAZINE(TITAN_AT, 3) \
+		TRANSPORT_MAGAZINE(rtgsst_fim92j_mag, 2) \
 	}; \
 	class ace_cargo \
 	{ \
@@ -200,8 +202,12 @@
 			count = 1; \
 		}; \
 	}; \
-	class TransportWeapons {}; \
-	class TransportMagazines {}; \
+	class TransportWeapons { \
+		TRANSPORT_WEAPON(rtgsst_weap_fim92j, 1) \
+	}; \
+	class TransportMagazines { \
+		TRANSPORT_MAGAZINE(rtgsst_fim92j_mag, 2) \
+	}; \
 	class ace_cargo \
 	{ \
 		class Cargo \

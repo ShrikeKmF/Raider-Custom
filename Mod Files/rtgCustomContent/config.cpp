@@ -92,7 +92,12 @@ class CfgPatches {
             "cba_main",
             "ace_common",
             "ace_arsenal",
-            "ace_interact_menu"
+            "ace_interact_menu",
+            // FIM-92J (port of SHR_FIM92J)
+            "cba_xeh",
+            "ace_missileguidance",
+            "ace_frag",
+            "ace_compat_rhs_usf3"
         };
         author = "Shrike";
         authors[] = {"Shrike"};
@@ -105,6 +110,7 @@ class CfgPatches {
 
 class CfgFunctions {
     #include "\rtgCustomContent\Config\RoleArsenal_cfgFunctions.hpp"
+    #include "\rtgCustomContent\Config\FIM92J\functions.hpp"
     class RTG {
         tag = "RTG";
         class Functions {
@@ -115,7 +121,8 @@ class CfgFunctions {
             class finishResupply {};
             class checkPouchUses {};
             class unconIcon {};
-            class spawnCrate {};
+            class createSupplyBox {};
+            class zenSupplyModules {};
         };
     };
 };
@@ -140,6 +147,8 @@ class CfgFunctions {
 #include "\rtgCustomContent\RoleArsenal\config.hpp"
 
 // General
+#include "\rtgCustomContent\Config\Supply\RTG Supply Crates.hpp"
+#include "\rtgCustomContent\Config\FIM92J\root.hpp"
 #include "\rtgCustomContent\Config\cfgAmmo.hpp"
 #include "\rtgCustomContent\Config\cfgMagazines.hpp"
 #include "\rtgCustomContent\Config\cfgVehicles.hpp"

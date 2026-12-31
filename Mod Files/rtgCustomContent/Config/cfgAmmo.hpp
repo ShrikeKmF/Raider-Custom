@@ -35,5 +35,6 @@
     #include "\rtgCustomContent\Config\Ammo\Pistol Ammo.h"
     #include "\rtgCustomContent\Config\Ammo\Shotgun Ammo.h"
     #include "\rtgCustomContent\Config\Ammo\Extra Ammo.h"
+    #include "\rtgCustomContent\Config\FIM92J\ammo.hpp"
 
 };

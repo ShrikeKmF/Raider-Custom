@@ -39,4 +39,5 @@
 
     // Weapons
     #include "\rtgCustomContent\Config\Weapons\xm7.hpp"
+    #include "\rtgCustomContent\Config\FIM92J\weapons.hpp"
 };
