@@ -15,6 +15,7 @@ private _perTick = ceil ((_missing max 1) / _ticks);
 private _interval = _time / _ticks;
 
 [player, true] call rtg_fnc_resupplyAnim;
+[player, "open"] call rtg_fnc_resupplySound;
 [
     _title, _time,
     {
@@ -25,10 +26,11 @@ private _interval = _time / _ticks;
         if (_elapsed >= (_next # 0)) then {
             _next set [0, (_next # 0) + _interval];
             [_receiver, _perTick] call rtg_fnc_resupplyStep;
+            [player, "tick"] call rtg_fnc_resupplySound;
         };
         true
     },
-    { [player, false] call rtg_fnc_resupplyAnim; hintSilent "Resupply complete." },
+    { [player, false] call rtg_fnc_resupplyAnim; [player, "close"] call rtg_fnc_resupplySound; hintSilent "Resupply complete." },
     { [player, false] call rtg_fnc_resupplyAnim; hintSilent "Resupply stopped early (partial)." },
     [_receiver, _src, _interval, _perTick, [_interval / 2]]   // first tick half a step in, so the last one runs before the bar ends
 ] call CBA_fnc_progressBar;

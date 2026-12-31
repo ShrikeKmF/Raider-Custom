@@ -147,6 +147,7 @@ class CfgFunctions {
             class takeSupply {};
             class supplyUses {};
             class resupplyInit {};
+            class resupplySound {};
         };
         class Functions {
             file = "rtgCustomContent\functions";
