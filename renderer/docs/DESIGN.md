@@ -2,6 +2,7 @@
 
 Code for packages 2 to 12. Level 1 uses public interfaces only: Direct3D 11 calls Arma makes,
 script commands, and files Arma writes. Nothing reads or patches Arma's own memory or code.
+Level 2, which does, is planned separately in `LEVEL_2.md`; stages 2 and 3 in `STAGES_2_3.md`.
 
 Built before the package 1 results and before the probe has run on a real game. Parts that depend on
 what the probe finds are data-driven: they read `shader_table.json`, which the probe writes and a person
