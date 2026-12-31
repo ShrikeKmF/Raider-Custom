@@ -26,13 +26,12 @@ class Extended_InitPost_EventHandlers
 // so a loadout set in the editor or init box still wins
 class Extended_Init_EventHandlers
 {
-    // RTG prefab units put on their role kit (again on respawn)
+    // RTG prefab units take their Role Arsenal role and kit
     class rtg_b_soldier_base
     {
         class RTG_RoleKit
         {
             init = "_this call rtg_fnc_unitInit;";
-            onRespawn = 1;
         };
     };
     class rtg_i_soldier_base
@@ -40,7 +39,6 @@ class Extended_Init_EventHandlers
         class RTG_RoleKit
         {
             init = "_this call rtg_fnc_unitInit;";
-            onRespawn = 1;
         };
     };
 };
