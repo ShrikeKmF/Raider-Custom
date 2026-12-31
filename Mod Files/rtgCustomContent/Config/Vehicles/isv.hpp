@@ -12,8 +12,8 @@ class rtg_isv : COS_M1301_Olive_F
     scopeCurator = 2;
     side = WEST;
     faction = "Raider_Tactical_F";
-    crew = "B_Soldier_F";
-    typicalCargo[] = {"B_Soldier_F"};
+    crew = "rtg_b_crewman";
+    typicalCargo[] = {"rtg_b_crewman"};
     ace_cargo_space = 8;
     ace_cargo_hasCargo = 1;
     textureList[] = {"COS_Black", 1};
@@ -25,8 +25,8 @@ class rtg_isv_g : rtg_isv
 {
     side = RESISTANCE;
     faction = "Raider_Tactical_G_F";
-    crew = "I_soldier_F";
-    typicalCargo[] = {"I_soldier_F"};
+    crew = "rtg_i_crewman";
+    typicalCargo[] = {"rtg_i_crewman"};
 };
 
 class COS_M1301_HGC_Olive_F;
@@ -40,8 +40,8 @@ class rtg_isv_hgc : COS_M1301_HGC_Olive_F
     scopeCurator = 2;
     side = WEST;
     faction = "Raider_Tactical_F";
-    crew = "B_Soldier_F";
-    typicalCargo[] = {"B_Soldier_F"};
+    crew = "rtg_b_crewman";
+    typicalCargo[] = {"rtg_b_crewman"};
     ace_cargo_space = 8;
     ace_cargo_hasCargo = 1;
     textureList[] = {"COS_Black", 1};
@@ -53,8 +53,8 @@ class rtg_isv_hgc_g : rtg_isv_hgc
 {
     side = RESISTANCE;
     faction = "Raider_Tactical_G_F";
-    crew = "I_soldier_F";
-    typicalCargo[] = {"I_soldier_F"};
+    crew = "rtg_i_crewman";
+    typicalCargo[] = {"rtg_i_crewman"};
 };
 
 class COS_M1301_HGC5_Olive_F;
@@ -68,8 +68,8 @@ class rtg_isv_hgc5 : COS_M1301_HGC5_Olive_F
     scopeCurator = 2;
     side = WEST;
     faction = "Raider_Tactical_F";
-    crew = "B_Soldier_F";
-    typicalCargo[] = {"B_Soldier_F"};
+    crew = "rtg_b_crewman";
+    typicalCargo[] = {"rtg_b_crewman"};
     ace_cargo_space = 8;
     ace_cargo_hasCargo = 1;
     textureList[] = {"COS_Black", 1};
@@ -81,8 +81,8 @@ class rtg_isv_hgc5_g : rtg_isv_hgc5
 {
     side = RESISTANCE;
     faction = "Raider_Tactical_G_F";
-    crew = "I_soldier_F";
-    typicalCargo[] = {"I_soldier_F"};
+    crew = "rtg_i_crewman";
+    typicalCargo[] = {"rtg_i_crewman"};
 };
 
 class COS_M1301_ISVU_Olive_F;
@@ -99,8 +99,8 @@ class rtg_isv_u : COS_M1301_ISVU_Olive_F
     scopeCurator = 2;
     side = WEST;
     faction = "Raider_Tactical_F";
-    crew = "B_Soldier_F";
-    typicalCargo[] = {"B_Soldier_F"};
+    crew = "rtg_b_crewman";
+    typicalCargo[] = {"rtg_b_crewman"};
     ace_cargo_space = 8;
     ace_cargo_hasCargo = 1;
     textureList[] = {"COS_Black", 1};
@@ -112,8 +112,8 @@ class rtg_isv_u_g : rtg_isv_u
 {
     side = RESISTANCE;
     faction = "Raider_Tactical_G_F";
-    crew = "I_soldier_F";
-    typicalCargo[] = {"I_soldier_F"};
+    crew = "rtg_i_crewman";
+    typicalCargo[] = {"rtg_i_crewman"};
 };
 
 class COS_M1301_Ammo_Olive_F;
@@ -127,8 +127,8 @@ class rtg_isv_ammo : COS_M1301_Ammo_Olive_F
     scopeCurator = 2;
     side = WEST;
     faction = "Raider_Tactical_F";
-    crew = "B_Soldier_F";
-    typicalCargo[] = {"B_Soldier_F"};
+    crew = "rtg_b_crewman";
+    typicalCargo[] = {"rtg_b_crewman"};
     ace_cargo_space = 8;
     ace_cargo_hasCargo = 1;
     textureList[] = {"COS_Black", 1};
@@ -140,8 +140,8 @@ class rtg_isv_ammo_g : rtg_isv_ammo
 {
     side = RESISTANCE;
     faction = "Raider_Tactical_G_F";
-    crew = "I_soldier_F";
-    typicalCargo[] = {"I_soldier_F"};
+    crew = "rtg_i_crewman";
+    typicalCargo[] = {"rtg_i_crewman"};
 };
 
 class COS_M1301_Repair_Olive_F;
@@ -155,8 +155,8 @@ class rtg_isv_repair : COS_M1301_Repair_Olive_F
     scopeCurator = 2;
     side = WEST;
     faction = "Raider_Tactical_F";
-    crew = "B_Soldier_F";
-    typicalCargo[] = {"B_Soldier_F"};
+    crew = "rtg_b_crewman";
+    typicalCargo[] = {"rtg_b_crewman"};
     ace_cargo_space = 8;
     ace_cargo_hasCargo = 1;
     textureList[] = {"COS_Black", 1};
@@ -168,8 +168,8 @@ class rtg_isv_repair_g : rtg_isv_repair
 {
     side = RESISTANCE;
     faction = "Raider_Tactical_G_F";
-    crew = "I_soldier_F";
-    typicalCargo[] = {"I_soldier_F"};
+    crew = "rtg_i_crewman";
+    typicalCargo[] = {"rtg_i_crewman"};
 };
 
 class COS_M1301_Fuel_Olive_F;
@@ -183,8 +183,8 @@ class rtg_isv_fuel : COS_M1301_Fuel_Olive_F
     scopeCurator = 2;
     side = WEST;
     faction = "Raider_Tactical_F";
-    crew = "B_Soldier_F";
-    typicalCargo[] = {"B_Soldier_F"};
+    crew = "rtg_b_crewman";
+    typicalCargo[] = {"rtg_b_crewman"};
     ace_cargo_space = 8;
     ace_cargo_hasCargo = 1;
     textureList[] = {"COS_Black", 1};
@@ -196,8 +196,8 @@ class rtg_isv_fuel_g : rtg_isv_fuel
 {
     side = RESISTANCE;
     faction = "Raider_Tactical_G_F";
-    crew = "I_soldier_F";
-    typicalCargo[] = {"I_soldier_F"};
+    crew = "rtg_i_crewman";
+    typicalCargo[] = {"rtg_i_crewman"};
 };
 
 class COS_M1301_Laser_Olive_F;
@@ -211,8 +211,8 @@ class rtg_isv_laser : COS_M1301_Laser_Olive_F
     scopeCurator = 2;
     side = WEST;
     faction = "Raider_Tactical_F";
-    crew = "B_Soldier_F";
-    typicalCargo[] = {"B_Soldier_F"};
+    crew = "rtg_b_crewman";
+    typicalCargo[] = {"rtg_b_crewman"};
     ace_cargo_space = 8;
     ace_cargo_hasCargo = 1;
     textureList[] = {"COS_Black", 1};
@@ -224,8 +224,8 @@ class rtg_isv_laser_g : rtg_isv_laser
 {
     side = RESISTANCE;
     faction = "Raider_Tactical_G_F";
-    crew = "I_soldier_F";
-    typicalCargo[] = {"I_soldier_F"};
+    crew = "rtg_i_crewman";
+    typicalCargo[] = {"rtg_i_crewman"};
 };
 
 class COS_M1301_Mortar_Olive_F;
@@ -239,8 +239,8 @@ class rtg_isv_mortar : COS_M1301_Mortar_Olive_F
     scopeCurator = 2;
     side = WEST;
     faction = "Raider_Tactical_F";
-    crew = "B_Soldier_F";
-    typicalCargo[] = {"B_Soldier_F"};
+    crew = "rtg_b_crewman";
+    typicalCargo[] = {"rtg_b_crewman"};
     ace_cargo_space = 8;
     ace_cargo_hasCargo = 1;
     textureList[] = {"COS_Black", 1};
@@ -252,6 +252,6 @@ class rtg_isv_mortar_g : rtg_isv_mortar
 {
     side = RESISTANCE;
     faction = "Raider_Tactical_G_F";
-    crew = "I_soldier_F";
-    typicalCargo[] = {"I_soldier_F"};
+    crew = "rtg_i_crewman";
+    typicalCargo[] = {"rtg_i_crewman"};
 };

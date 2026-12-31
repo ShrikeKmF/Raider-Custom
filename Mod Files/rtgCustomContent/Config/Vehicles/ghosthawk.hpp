@@ -11,8 +11,8 @@ class rtg_ghosthawk : B_Heli_Transport_01_F
     scopeCurator = 2;
     side = WEST;
     faction = "Raider_Tactical_F";
-    crew = "B_Helipilot_F";
-    typicalCargo[] = {"B_Helipilot_F"};
+    crew = "rtg_b_pilot";
+    typicalCargo[] = {"rtg_b_pilot"};
     RTG_Vehicle_Gear_Rotary
 };
 
@@ -20,8 +20,8 @@ class rtg_ghosthawk_g : rtg_ghosthawk
 {
     side = RESISTANCE;
     faction = "Raider_Tactical_G_F";
-    crew = "I_helipilot_F";
-    typicalCargo[] = {"I_helipilot_F"};
+    crew = "rtg_i_pilot";
+    typicalCargo[] = {"rtg_i_pilot"};
 };
 
 class B_CTRG_Heli_Transport_01_DAP_F;
@@ -35,8 +35,8 @@ class rtg_ghosthawk_dap : B_CTRG_Heli_Transport_01_DAP_F
     scopeCurator = 2;
     side = WEST;
     faction = "Raider_Tactical_F";
-    crew = "B_Helipilot_F";
-    typicalCargo[] = {"B_Helipilot_F"};
+    crew = "rtg_b_pilot";
+    typicalCargo[] = {"rtg_b_pilot"};
     RTG_Vehicle_Gear_Rotary
 };
 
@@ -44,6 +44,6 @@ class rtg_ghosthawk_dap_g : rtg_ghosthawk_dap
 {
     side = RESISTANCE;
     faction = "Raider_Tactical_G_F";
-    crew = "I_helipilot_F";
-    typicalCargo[] = {"I_helipilot_F"};
+    crew = "rtg_i_pilot";
+    typicalCargo[] = {"rtg_i_pilot"};
 };

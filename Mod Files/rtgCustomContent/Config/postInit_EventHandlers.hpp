@@ -33,3 +33,24 @@ class Extended_InitPost_EventHandlers
         };
     };
 };
+
+// Runs when each unit is created, before Eden attributes and the init box,
+// so a loadout set in the editor or init box still wins
+class Extended_Init_EventHandlers
+{
+    // RTG prefab units take their Role Arsenal role and kit
+    class rtg_b_soldier_base
+    {
+        class RTG_RoleKit
+        {
+            init = "_this call rtg_fnc_unitInit;";
+        };
+    };
+    class rtg_i_soldier_base
+    {
+        class RTG_RoleKit
+        {
+            init = "_this call rtg_fnc_unitInit;";
+        };
+    };
+};

@@ -1,4 +1,4 @@
-// IFV
+﻿// IFV
 class B_APC_Wheeled_01_Cannon_v2_F;
 class rtg_rush_ifv : B_APC_Wheeled_01_Cannon_v2_F
 {
@@ -9,6 +9,8 @@ class rtg_rush_ifv : B_APC_Wheeled_01_Cannon_v2_F
     scope = 2;
     side = WEST;
     faction = "Raider_Tactical_F";
+    crew = "rtg_b_crewman";
+    typicalCargo[] = {"rtg_b_crewman"};
     ace_cargo_space = 16;
     mineDetectorRange = 50;
     canAccessMineDetector = 1;
@@ -19,6 +21,8 @@ class rtg_rush_ifv_g : rtg_rush_ifv
 {
     side = RESISTANCE;
     faction = "Raider_Tactical_G_F";
+    crew = "rtg_i_crewman";
+    typicalCargo[] = {"rtg_i_crewman"};
 }
 
 // MGS
@@ -32,6 +36,8 @@ class rtg_rush_mgs : VVE_APC_Wheeled_01_mgs_up_QAV
     scope = 2;
     side = WEST;
     faction = "Raider_Tactical_F";
+    crew = "rtg_b_crewman";
+    typicalCargo[] = {"rtg_b_crewman"};
     ace_cargo_space = 16;
     mineDetectorRange = 50;
     canAccessMineDetector = 1;
@@ -42,6 +48,8 @@ class rtg_rush_mgs_g : rtg_rush_mgs
 {
     side = RESISTANCE;
     faction = "Raider_Tactical_G_F";
+    crew = "rtg_i_crewman";
+    typicalCargo[] = {"rtg_i_crewman"};
 }
 
 // Command
@@ -54,6 +62,8 @@ class rtg_rush_cmd : rtg_rush_ifv
     scope = 2;
     side = WEST;
     faction = "Raider_Tactical_F";
+    crew = "rtg_b_crewman";
+    typicalCargo[] = {"rtg_b_crewman"};
     ace_cargo_space = 16;
     mineDetectorRange = 50;
     canAccessMineDetector = 1;
@@ -75,5 +85,7 @@ class rtg_rush_cmd_g : rtg_rush_cmd
 {
     side = RESISTANCE;
     faction = "Raider_Tactical_G_F";
+    crew = "rtg_i_crewman";
+    typicalCargo[] = {"rtg_i_crewman"};
     dlc = "";
 }
