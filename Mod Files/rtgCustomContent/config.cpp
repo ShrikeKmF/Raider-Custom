@@ -21,8 +21,6 @@ class CfgPatches {
                 // Vehicles
                 "rtg_BasicSupply",
                 "rtg_wheelsBox",
-                "rtg_magpie",
-                "rtg_magpie_g",
                 "rtg_ghosthawk",
                 "rtg_ghosthawk_g",
                 "rtg_ghosthawk_dap",

@@ -102,7 +102,6 @@ class CfgVehicles
     #include "\rtgCustomContent\Config\Equipment\Backpacks\Medical Backpack.hpp"
 
     // Vehicle
-    #include "\rtgCustomContent\Config\Vehicles\magpie.hpp"
     #include "\rtgCustomContent\Config\Vehicles\ghosthawk.hpp"
     #include "\rtgCustomContent\Config\Vehicles\crates.hpp"
     #include "\rtgCustomContent\Config\Vehicles\striker.hpp"
