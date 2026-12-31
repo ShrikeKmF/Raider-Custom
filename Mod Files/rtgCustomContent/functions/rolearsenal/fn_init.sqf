@@ -186,7 +186,7 @@ RTGRA_ready = false;
 	player addEventHandler ["Respawn", {
 		params ["_new", "_old"];
 		{ _new setVariable [_x, _old getVariable _x, true] } forEach (["RTGRA_role", "RTGRA_instance", "RTGRA_quals", "RTGRA_lockRole"] select { !isNil { _old getVariable _x } });
-		{ _new setVariable [_x, _old getVariable _x] } forEach (["RTGRA_pool", "RTGRA_kitRef", "RTGRA_lastSaved"] select { !isNil { _old getVariable _x } });
+		{ _new setVariable [_x, _old getVariable _x, _x == "RTGRA_kitRef"] } forEach (["RTGRA_pool", "RTGRA_kitRef", "RTGRA_lastSaved"] select { !isNil { _old getVariable _x } });
 	}];
 };
 

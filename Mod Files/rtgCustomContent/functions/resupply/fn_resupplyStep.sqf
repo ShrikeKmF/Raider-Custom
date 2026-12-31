@@ -1,16 +1,17 @@
 ﻿/*
-    rtg_fnc_resupplyStep  (runs where the receiving unit is local: remoteExec to the receiver)
-    Gives the player ONE missing consumable from their kit (RTGRA_kitRef, the role kit or saved kit):
-    a magazine, grenade or item that the kit has in the uniform, vest or backpack and the player
-    has fewer of now. Called once per tick by rtg_fnc_resupply, so a cancelled resupply is a partial one.
-    Weapons and worn gear are not changed.
+    rtg_fnc_resupplyStep
+    Compares a unit's uniform, vest and backpack with its kit (RTGRA_kitRef, the role kit or saved kit,
+    public) and counts or gives the missing consumables (mags, grenades, medical, items).
+    Weapons and worn gear are not changed. Entries of the same class are added up per container.
 
-    Returns: BOOL - true if something was given, false if the kit is full or there is no kit.
+    Params: 0: OBJECT unit, 1: NUMBER how many to give (0 = only count; giving must run where the unit is local)
+    Returns: NUMBER - missing items left after giving (0 = full; -1 = no kit)
 */
-private _unit = player;
-if (!alive _unit) exitWith { false };
+params ["_unit", ["_give", 0]];
+if (isNull _unit || {!alive _unit}) exitWith { -1 };
 private _kit = _unit getVariable ["RTGRA_kitRef", []];
-if (_kit isEqualTo []) exitWith { false };
+if (_kit isEqualTo []) exitWith { -1 };
+if (_give > 0 && {!local _unit}) exitWith { [_unit, _give] remoteExecCall ["rtg_fnc_resupplyStep", _unit]; -1 };
 
 // [kit index, current contents, add command, room check]
 private _slots = [
@@ -19,18 +20,26 @@ private _slots = [
     [5, backpackItems _unit, { _unit addItemToBackpack _this }, { _unit canAddItemToBackpack _this }]
 ];
 
-private _given = false;
+private _missing = 0;
 {
     _x params ["_idx", "_have", "_add", "_room"];
-    private _container = _kit param [_idx, []];
-    if (_container isEqualTo []) then { continue };
+    private _want = createHashMap;
     {
-        _x params ["_cls", "_want"];
-        if !(_cls isEqualType "") then { continue };   // weapons stored in containers are skipped
-        private _lc = toLowerANSI _cls;
-        private _n = { toLowerANSI _x == _lc } count _have;
-        if (_n < _want && {_cls call _room}) exitWith { _cls call _add; _given = true };
-    } forEach (_container param [1, []]);
-    if (_given) exitWith {};
+        _x params [["_cls", ""], ["_n", 0]];
+        if (_cls isEqualType "" && {_n isEqualType 0} && {_cls != ""}) then {
+            private _lc = toLowerANSI _cls;
+            _want set [_lc, [_cls, ((_want getOrDefault [_lc, ["", 0]]) # 1) + _n]];
+        };
+    } forEach ((_kit param [_idx, []]) param [1, []]);
+    private _haveLc = _have apply { toLowerANSI _x };
+    {
+        (_want get _x) params ["_cls", "_n"];
+        private _lc = _x;
+        private _short = _n - ({ _x == _lc } count _haveLc);
+        while { _short > 0 && {_give > 0} && {_cls call _room} } do {
+            _cls call _add; _short = _short - 1; _give = _give - 1;
+        };
+        if (_short > 0) then { _missing = _missing + _short };
+    } forEach (keys _want);
 } forEach _slots;
-_given
+_missing

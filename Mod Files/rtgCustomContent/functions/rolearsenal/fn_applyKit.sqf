@@ -16,7 +16,7 @@ private _set = {
 	private _base = _kit;
 	if (count _kit == 2) then { _base = _kit # 0; _kit = [_kit # 0, createHashMapFromArray (_kit # 1)] };
 	[player, _kit] call CBA_fnc_setLoadout;
-	player setVariable ["RTGRA_kitRef", +_base];
+	player setVariable ["RTGRA_kitRef", +_base, true];
 };
 
 private _bad = [];

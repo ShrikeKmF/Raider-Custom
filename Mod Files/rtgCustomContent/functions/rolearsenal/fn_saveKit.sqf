@@ -36,7 +36,7 @@ private _norm = {
 _loadout = [_loadout] call _norm;
 
 private _kit = [_loadout, _info];
-player setVariable ["RTGRA_kitRef", +_loadout];   // restock now fills to this kit
+player setVariable ["RTGRA_kitRef", +_loadout, true];   // restock now fills to this kit
 if ((player getVariable ["RTGRA_lastSaved", ""]) isEqualTo str _kit) exitWith {};   // nothing changed
 player setVariable ["RTGRA_lastSaved", str _kit];
 ["RTGRA_saveKit", [player, _roleId, _kit]] call CBA_fnc_serverEvent;

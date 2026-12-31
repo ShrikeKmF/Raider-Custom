@@ -63,7 +63,7 @@ private _apply = {
 
     [_unit, _kit] call CBA_fnc_setLoadout;
     // For the Role Arsenal's "Restock to kit"
-    if (_usesRA) then { _unit setVariable ["RTGRA_kitRef", +_base]; };
+    if (_usesRA) then { _unit setVariable ["RTGRA_kitRef", +_base, true]; };
 };
 
 private _args = [_unit, _role, getUnitLoadout _unit];
