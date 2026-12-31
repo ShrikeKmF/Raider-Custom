@@ -99,6 +99,7 @@ class CfgPatches {
             "qav_marshall",
             "MPP_PISTOLS",
             "m1301_isv",
+            "Armbands",
             "rhsusf_c_weapons",
             "rhs_c_weapons",
             "A3_Data_F",
@@ -109,7 +110,12 @@ class CfgPatches {
             "a3_map_altis_scenes",
             "a3_map_vr_scenes",
             "a3_map_stratis_scenes",
-            "ace_csw"
+            "ace_csw",
+            // RTG Role Arsenal
+            "cba_main",
+            "ace_common",
+            "ace_arsenal",
+            "ace_interact_menu"
         };
         author = "Shrike";
         authors[] = {"Shrike"};
@@ -121,6 +127,7 @@ class CfgPatches {
 // https://community.bistudio.com/wiki/Arma_3:_Functions_Library#Adding_a_Function
 
 class CfgFunctions {
+    #include "\rtgCustomContent\Config\RoleArsenal_cfgFunctions.hpp"
     class RTG {
         tag = "RTG";
         class Functions {
@@ -133,20 +140,6 @@ class CfgFunctions {
             class unconIcon {};
             class spawnCrate {};
             class unitInit {};
-        };
-        class Arsenal {
-            file = "rtgCustomContent\functions\arsenal";
-            class arsenalInit {};
-            class arsenalCamo {};
-            class arsenalItems {};
-            class roleData {};
-            class roleKit {};
-            class openRoleSelect {};
-            class populateRoles {};
-            class onRoleSelect {};
-            class confirmRole {};
-            class applyRole {};
-            class checkLoadout {};
         };
     };
 };
@@ -167,13 +160,15 @@ class CfgFunctions {
 #include "\rtgCustomContent\Config\UI\Main Menu Join Button.hpp"
 #include "\rtgCustomContent\Config\UI\Map Markers.hpp"
 #include "\rtgCustomContent\Config\UI\Intro Video.hpp"
-#include "\rtgCustomContent\Config\UI\Role Select.hpp"
+// RTG Role Arsenal (port of the 17th Role Arsenal): class RTGRA
+#include "\rtgCustomContent\RoleArsenal\config.hpp"
 
 // General
 #include "\rtgCustomContent\Config\cfgAmmo.hpp"
 #include "\rtgCustomContent\Config\cfgMagazines.hpp"
 #include "\rtgCustomContent\Config\cfgVehicles.hpp"
 #include "\rtgCustomContent\Config\cfgWeapons.hpp"
+#include "\rtgCustomContent\Config\Equipment\RTG Armbands Facewear.hpp"
 #include "\rtgCustomContent\Config\cfgMagazineWells.hpp"
 #include "\rtgCustomContent\Config\cfgFactionClasses.hpp"
 #include "\rtgCustomContent\Config\cfgEditorSubcategories.hpp"

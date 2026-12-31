@@ -52,7 +52,7 @@ class rtg_wheelsBox: Box_NATO_AmmoVeh_F
 	// Clear Backpacks
 	class TransportBackpacks {};
 };
-// RTG Arsenal Box: role selector and role-filtered ACE Arsenal (ACE interact), plus crate spawns
+// RTG Arsenal Box: RTG Role Arsenal on ACE interact (see RoleArsenal/config.hpp), plus crate spawns
 class Box_NATO_Equip_F;
 class rtg_ArsenalBox: Box_NATO_Equip_F
 {

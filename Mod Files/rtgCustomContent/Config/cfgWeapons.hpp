@@ -31,6 +31,7 @@
     // Equipment
     #include "\rtgCustomContent\Config\Equipment\Medical Equipment.hpp"
     #include "\rtgCustomContent\Config\Equipment\Night Vision.hpp"
+    #include "\rtgCustomContent\Config\Equipment\RTG Armbands.hpp"
     // Modset V6.1 gear: BLACK JACK uniforms, MIG vests
     #include "\rtgCustomContent\Config\Equipment\Uniforms\BJ Uniforms.hpp"
     #include "\rtgCustomContent\Config\Equipment\Vests\MIG Vests.hpp"
