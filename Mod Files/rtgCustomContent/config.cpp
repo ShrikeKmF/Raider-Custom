@@ -15,6 +15,31 @@ class CfgPatches {
         name = "[RTG] Custom Content";
         units[] = 
             {
+                // Units
+                "rtg_b_sc",
+                "rtg_b_tl",
+                "rtg_b_ar",
+                "rtg_b_at",
+                "rtg_b_medic",
+                "rtg_b_ammobearer",
+                "rtg_b_pltcmd",
+                "rtg_b_pltsgt",
+                "rtg_b_pltmedic",
+                "rtg_b_droneop",
+                "rtg_b_pilot",
+                "rtg_b_crewman",
+                "rtg_i_sc",
+                "rtg_i_tl",
+                "rtg_i_ar",
+                "rtg_i_at",
+                "rtg_i_medic",
+                "rtg_i_ammobearer",
+                "rtg_i_pltcmd",
+                "rtg_i_pltsgt",
+                "rtg_i_pltmedic",
+                "rtg_i_droneop",
+                "rtg_i_pilot",
+                "rtg_i_crewman",
                 // Editor Modules
                 "rtgModuleAISkill", 
                 "rtgModulePathing",
@@ -123,6 +148,7 @@ class CfgFunctions {
             class unconIcon {};
             class createSupplyBox {};
             class zenSupplyModules {};
+            class unitInit {};
         };
     };
 };
@@ -158,6 +184,7 @@ class CfgFunctions {
 #include "\rtgCustomContent\Config\cfgFactionClasses.hpp"
 #include "\rtgCustomContent\Config\cfgEditorSubcategories.hpp"
 #include "\rtgCustomContent\Config\cfgEditorcategories.hpp"
+#include "\rtgCustomContent\Config\cfgGroups.hpp"
 #include "\rtgCustomContent\Config\postInit_EventHandlers.hpp"
 
 // AI
