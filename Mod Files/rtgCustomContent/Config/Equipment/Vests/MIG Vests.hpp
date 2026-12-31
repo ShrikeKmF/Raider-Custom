@@ -1,0 +1,78 @@
+// RTG armour and carry standard on MIG Vests (JPC, Ferro FCPC, TYR).
+// Generated from the MIG Vests configs: each class keeps its own parent and ItemInfo parent.
+// Needs RTG_VEST_ARMOUR_ITEMINFO from Base\cfgDefines.hpp.
+
+class MIG_JPC_Rifleman_Base;
+class MIG_JPC_Base;
+class MIG_JPC_VestItem;
+class MIG_Ferro_FCPC_BASE;
+class MIG_Ferro_FCPC_ItemInfo;
+class MIG_TYR_Base;
+class MIG_TYR_VestItem;
+
+// JPC
+class MIG_JPC_Rifleman_CB: MIG_JPC_Rifleman_Base { RTG_VEST_ARMOUR_ITEMINFO(VestItem) };
+class MIG_JPC_Rifleman_OCP: MIG_JPC_Rifleman_Base { RTG_VEST_ARMOUR_ITEMINFO(VestItem) };
+class MIG_JPC_Rifleman_OD: MIG_JPC_Rifleman_Base { RTG_VEST_ARMOUR_ITEMINFO(VestItem) };
+class MIG_JPC_Slick_CB: MIG_JPC_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_JPC_VestItem) };
+class MIG_JPC_Slick_OCP: MIG_JPC_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_JPC_VestItem) };
+class MIG_JPC_Slick_OD: MIG_JPC_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_JPC_VestItem) };
+class MIG_JPC_MG_CB: MIG_JPC_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_JPC_VestItem) };
+class MIG_JPC_MG_OCP: MIG_JPC_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_JPC_VestItem) };
+class MIG_JPC_MG_OD: MIG_JPC_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_JPC_VestItem) };
+class MIG_JPC_SL_CB: MIG_JPC_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_JPC_VestItem) };
+class MIG_JPC_SL_OCP: MIG_JPC_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_JPC_VestItem) };
+class MIG_JPC_SL_OD: MIG_JPC_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_JPC_VestItem) };
+class MIG_JPC_JTAC_CB: MIG_JPC_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_JPC_VestItem) };
+class MIG_JPC_JTAC_OCP: MIG_JPC_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_JPC_VestItem) };
+class MIG_JPC_JTAC_OD: MIG_JPC_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_JPC_VestItem) };
+
+// Ferro
+class MIG_FERRO_BISON_MC: Vest_Camo_Base { RTG_VEST_ARMOUR_ITEMINFO(VestItem) };
+class MIG_Ferro_FCPC_TL_CB: MIG_Ferro_FCPC_BASE { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_TL_OCP: MIG_Ferro_FCPC_TL_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_TL_OD: MIG_Ferro_FCPC_TL_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_TL_AOR1: MIG_Ferro_FCPC_TL_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_SL_CB: MIG_Ferro_FCPC_BASE { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_SL_OCP: MIG_Ferro_FCPC_SL_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_SL_OD: MIG_Ferro_FCPC_SL_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_SL_AOR1: MIG_Ferro_FCPC_SL_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_Slick_CB: MIG_Ferro_FCPC_BASE { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_Slick_OCP: MIG_Ferro_FCPC_Slick_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_Slick_OD: MIG_Ferro_FCPC_Slick_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_Slick_AOR1: MIG_Ferro_FCPC_Slick_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_slick_nb_CB: MIG_Ferro_FCPC_BASE { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_slick_nb_OCP: MIG_Ferro_FCPC_slick_nb_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_slick_nb_OD: MIG_Ferro_FCPC_slick_nb_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_slick_nb_AOR1: MIG_Ferro_FCPC_slick_nb_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_Rifleman_CB: MIG_Ferro_FCPC_BASE { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_Rifleman_OCP: MIG_Ferro_FCPC_Rifleman_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_Rifleman_OD: MIG_Ferro_FCPC_Rifleman_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_Rifleman_AOR1: MIG_Ferro_FCPC_Rifleman_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_MG_CB: MIG_Ferro_FCPC_BASE { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_MG_OCP: MIG_Ferro_FCPC_MG_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_MG_OD: MIG_Ferro_FCPC_MG_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+class MIG_Ferro_FCPC_MG_AOR1: MIG_Ferro_FCPC_MG_CB { RTG_VEST_ARMOUR_ITEMINFO(MIG_Ferro_FCPC_ItemInfo) };
+
+// TYR
+class MIG_TYR_Gunfighter_MAB_MC: Vest_Camo_Base { RTG_VEST_ARMOUR_ITEMINFO(VestItem) };
+class MIG_TYR_Rifleman_CB: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_Rifleman_OCP: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_Rifleman_OD: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_Rifleman_BLK: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_TL_CB: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_TL_OCP: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_TL_OD: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_TL_BLK: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_Slick_CB: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_Slick_OCP: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_Slick_OD: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_Slick_BLK: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_Slick_NB_CB: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_Slick_NB_OCP: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_Slick_NB_OD: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_Slick_NB_BLK: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_MG_CB: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_MG_OCP: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_MG_OD: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };
+class MIG_TYR_MG_BLK: MIG_TYR_Base { RTG_VEST_ARMOUR_ITEMINFO(MIG_TYR_VestItem) };

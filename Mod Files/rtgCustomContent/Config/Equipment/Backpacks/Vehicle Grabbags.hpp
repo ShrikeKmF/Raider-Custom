@@ -1,5 +1,6 @@
-﻿// Medical Grabbag For Vehicles
-class rtg_medical_grabpack : CTRG_Patrol_Arid {
+﻿// Medical Grabbag For Vehicles (vanilla carryall, was CTRG patrol pack)
+class B_Carryall_cbr;
+class rtg_medical_grabpack : B_Carryall_cbr {
     scope = 1;
     
     displayname = "Medical Grabbag";
@@ -26,7 +27,7 @@ class rtg_medical_grabpack : CTRG_Patrol_Arid {
     };    
 };
 
-class rtg_engineer_grabpack : CTRG_Patrol_Arid
+class rtg_engineer_grabpack : B_Carryall_cbr
 {
     scope = 1;
     

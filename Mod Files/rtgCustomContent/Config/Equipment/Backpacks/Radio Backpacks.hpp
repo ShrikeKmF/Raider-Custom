@@ -68,8 +68,9 @@ class rtg_ANPRC155_tan : rtg_ANPRC155
     };
 }
 
-class AX_B_RadioPack_t03_blk_F;
-class rtg_ANPRC155_small : AX_B_RadioPack_t03_blk_F
+// Small packs now on the vanilla radio bag (was Aegis AX radio pack)
+class B_RadioBag_01_black_F;
+class rtg_ANPRC155_small : B_RadioBag_01_black_F
 {
     scope = 2;
     displayName = "AN/PRC-155 (Black/Small)";
@@ -89,8 +90,8 @@ class rtg_ANPRC155_small : AX_B_RadioPack_t03_blk_F
     };
 }
 
-class AX_B_RadioPack_t03_oli_F;
-class rtg_ANPRC155_olive_small : AX_B_RadioPack_t03_oli_F
+class B_RadioBag_01_wdl_F;
+class rtg_ANPRC155_olive_small : B_RadioBag_01_wdl_F
 {
     scope = 2;
     displayName = "AN/PRC-155 (Olive/Small)";
@@ -110,8 +111,8 @@ class rtg_ANPRC155_olive_small : AX_B_RadioPack_t03_oli_F
     };
 }
 
-class AX_B_RadioPack_t03_khk_F;
-class rtg_ANPRC155_tan_small : AX_B_RadioPack_t03_khk_F
+class B_RadioBag_01_mtp_F;
+class rtg_ANPRC155_tan_small : B_RadioBag_01_mtp_F
 {
     scope = 2;
     displayName = "AN/PRC-155 (Tan/Small)";

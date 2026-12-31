@@ -25,7 +25,8 @@ class rtg_35Rnd_65x35 : 30Rnd_65x39_caseless_black_mag {
     scope = 2;
 };
 
-class rtg_30rnd_556_45 : ptv_30Rnd_556x45_L5awmc_pull {
+// 5.56 / .300 BLK mags now on the RHS PMAG (was PTV)
+class rtg_30rnd_556_45 : rhs_mag_30Rnd_556x45_M855A1_PMAG {
         
     ammo = "rtg_556x45";
     count = 30;
@@ -38,7 +39,7 @@ class rtg_30rnd_556_45 : ptv_30Rnd_556x45_L5awmc_pull {
     initSpeed=910;
 };
 
-class rtg_30rnd_300_blk : ptv_30Rnd_556x45_L5awmc_pull {
+class rtg_30rnd_300_blk : rhs_mag_30Rnd_556x45_M855A1_PMAG {
         
     ammo = "rtg_300blk";
     count = 30;
@@ -51,7 +52,7 @@ class rtg_30rnd_300_blk : ptv_30Rnd_556x45_L5awmc_pull {
     initSpeed=330;
 };
 
-class rtg_40rnd_300_blk : ptv_40rnd_556x45_Pmag {
+class rtg_40rnd_300_blk : rhs_mag_30Rnd_556x45_M855A1_PMAG {
         
     ammo = "rtg_300blk";
     count = 40;
@@ -66,20 +67,6 @@ class rtg_40rnd_300_blk : ptv_40rnd_556x45_Pmag {
 
 class ICM_XM7_Magazine_277_Fury_BP_F;
 class rtg_20Rnd_68x51 : ICM_XM7_Magazine_277_Fury_BP_F {
-        
-    ammo = "rtg_277";
-    count = 20;
-    tracersevery = 1;
-    lastroundstracer = 4;
-    descriptionshort = "Raider Tactical Standard Issue 6.8mm Ammo";
-    displayname = "[RTG] 20rnd 6.8mm MAG";
-    displaynameshort = "20Rnd 6.8x51";
-    initSpeed=910;
-    scope = 2;
-};
-
-class 20Rnd_762x51_slr_lxWS;
-class rtg_20Rnd_68x51_slr : 20Rnd_762x51_slr_lxWS {
         
     ammo = "rtg_277";
     count = 20;

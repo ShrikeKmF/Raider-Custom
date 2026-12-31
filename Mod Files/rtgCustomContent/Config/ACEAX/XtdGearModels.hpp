@@ -9,10 +9,8 @@ class XtdGearModels
     class CfgWeapons 
     {
         #include "Primary Weapons.hpp"
-        #include "Helmets.hpp"
         #include "Extra.hpp"
         #include "Uniforms.hpp"
-        #include "Vests.hpp"
     };
     class CfgVehicles
     {

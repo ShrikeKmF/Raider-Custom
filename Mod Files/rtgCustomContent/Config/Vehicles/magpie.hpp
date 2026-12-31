@@ -1,6 +1,6 @@
-// Hellcat
-class B_A_Heli_Light_03_DynamicLoadout_F;
-class rtg_magpie : B_A_Heli_Light_03_DynamicLoadout_F
+// Hellcat (vanilla AAF Hellcat, was the Aegis BLUFOR copy)
+class I_Heli_light_03_dynamicLoadout_F;
+class rtg_magpie : I_Heli_light_03_dynamicLoadout_F
 {
     displayNameShort = "Magpie [1/8]";
     displayName = "Magpie [1/8]";

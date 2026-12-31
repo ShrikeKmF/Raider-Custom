@@ -1,5 +1,6 @@
-﻿class Aegis_200Rnd_762x51_MAG_Yellow_Tracer_F;
-class rtg_100Rnd_68x51 : Aegis_200Rnd_762x51_MAG_Yellow_Tracer_F {
+﻿// 6.8 belt now on the RHS 100rnd M240 belt (was Aegis FN MAG belt)
+class rhsusf_100Rnd_762x51;
+class rtg_100Rnd_68x51 : rhsusf_100Rnd_762x51 {
     ammo = "rtg_277";
     count = 100;
     tracersevery = 1;
@@ -38,7 +39,7 @@ class rtg_200Rnd_65x35 : 200Rnd_65x39_cased_Box
     displaynameshort = "200Rnd 6.5x35";
 };
 
-class rtg_50rnd_556 : ptv_40rnd_556x45_Pmag {
+class rtg_50rnd_556 : rhs_mag_30Rnd_556x45_M855A1_PMAG {
         
     ammo = "rtg_556x45";
     count = 50;

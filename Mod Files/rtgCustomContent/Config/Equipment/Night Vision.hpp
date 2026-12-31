@@ -43,8 +43,9 @@ class rtg_pvs_14_black_gh : rhsusf_ANPVS_14
 };
 
 // GPNVG-18 (Black)
-class JAS_GPNVG18_blk;
-class rtg_gpnvg_18_black_gh : JAS_GPNVG18_blk
+// GPNVG-18 now from MIG Headgear (was JAS)
+class MIG_GPNVG18_BLK;
+class rtg_gpnvg_18_black_gh : MIG_GPNVG18_BLK
 {
 	scope = 2;
 	displayName = "GPNVG-18 (Black/Green)";
@@ -56,8 +57,8 @@ class rtg_gpnvg_18_black_gh : JAS_GPNVG18_blk
 };
 
 // GPNVG-18 (Tan)
-class JAS_GPNVG18_tan;
-class rtg_gpnvg_18_tab_gh : JAS_GPNVG18_tan
+class MIG_GPNVG18_FDE;
+class rtg_gpnvg_18_tab_gh : MIG_GPNVG18_FDE
 {
 	scope = 2;
 	displayName = "GPNVG-18 (Tan/Green)";
@@ -108,7 +109,7 @@ class rtg_pvs_14_black_wh : rhsusf_ANPVS_14
 };
 
 // GPNVG-18 (Black)
-class rtg_gpnvg_18_black_wh : JAS_GPNVG18_blk
+class rtg_gpnvg_18_black_wh : MIG_GPNVG18_BLK
 {
 	scope = 2;
 	displayName = "GPNVG-18 (Black/White)";
@@ -120,7 +121,7 @@ class rtg_gpnvg_18_black_wh : JAS_GPNVG18_blk
 };
 
 // GPNVG-18 (Tan)
-class rtg_gpnvg_18_tab_wh : JAS_GPNVG18_tan
+class rtg_gpnvg_18_tab_wh : MIG_GPNVG18_FDE
 {
 	scope = 2;
 	displayName = "GPNVG-18 (Tan/White)";
@@ -171,7 +172,7 @@ class rtg_pvs_14_black_ah : rhsusf_ANPVS_14
 };
 
 // GPNVG-18 (Black)
-class rtg_gpnvg_18_black_ah : JAS_GPNVG18_blk
+class rtg_gpnvg_18_black_ah : MIG_GPNVG18_BLK
 {
 	scope = 2;
 	displayName = "GPNVG-18 (Black/Amber)";
@@ -184,7 +185,7 @@ class rtg_gpnvg_18_black_ah : JAS_GPNVG18_blk
 };
 
 // GPNVG-18 (Tan)
-class rtg_gpnvg_18_tab_ah : JAS_GPNVG18_tan
+class rtg_gpnvg_18_tab_ah : MIG_GPNVG18_FDE
 {
 	scope = 2;
 	displayName = "GPNVG-18 (Tan/Amber)";

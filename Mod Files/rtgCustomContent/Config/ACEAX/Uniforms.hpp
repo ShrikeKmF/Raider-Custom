@@ -1,43 +1,214 @@
-﻿class ACEAX_CTRG_Uniforms
+// ACE Arsenal Extended models for BLACK JACK Uniform (see Equipment\Uniforms\BJ Uniforms.hpp).
+
+class RTG_BJ_G3
 {
-    label = "CTRG Uniforms";
+    label = "BLACK JACK G3";
     author = "Shrike";
-    options[] = {"camo", "variant"};
-
-    class camo
+    options[] = {"pants", "sleeves", "gloves"};
+    class pants
     {
-        values[] = {"arid", "des", "med", "nat", "sha", "temp", "tun", "tro", "urb"};
-        class arid { label = "Arid"; description = "Arid environment pattern"; };
-        class des { label = "Desert"; description = "Desert environment pattern"; };
-        class med { label = "Med"; description = "Mediterranean environment pattern"; };
-        class nat { label = "Natural"; description = "Natural terrain pattern"; };
-        class sha { label = "Shadow"; description = "Shadow / Night operations"; };
-        class temp { label = "Temperate"; description = "Temperate woodland pattern"; };
-        class tun { label = "Tundra"; description = "Cold environment tundra pattern"; };
-        class tro { label = "Tropic"; description = "Tropical jungle pattern"; };
-        class urb { label = "Urban"; description = "Urban environment pattern"; };
+        label = "Pants";
+        values[] = {"combat", "field", "field2"};
+        class combat { label = "G3 Combat"; };
+        class field { label = "Field Pants"; };
+        class field2 { label = "Field Pants 2"; };
     };
-
-    class variant
+    class sleeves
     {
-        values[] = {
-            "Fleece", "Fleece_S", 
-            "G3Field_Full", "G3Field_Half", "G3Field_S",
-            "G3Field_Full_Roll", "G3Field_Half_Roll", "G3Field_S_Roll",
-            "PCU_Full", "CCTRG_PCU_Half", "PCU_S", "Tshirt"
-        };
+        label = "Sleeves";
+        values[] = {"full", "roll", "roll2", "cut", "qr", "qr2", "hood"};
+        class full { label = "Full"; };
+        class roll { label = "Rolled"; };
+        class roll2 { label = "Rolled High"; };
+        class cut { label = "Cut"; };
+        class qr { label = "QR"; };
+        class qr2 { label = "QR2"; };
+        class hood { label = "Hood"; };
+    };
+    class gloves
+    {
+        label = "Gloves";
+        values[] = {"yes", "no"};
+        class yes { label = "Gloves"; };
+        class no { label = "No Gloves"; };
+    };
+};
 
-        class Fleece { label = "Fleece"; description = "Full fleece uniform"; };
-        class Fleece_S { label = "Fleece S"; description = "Short fleece variant"; };
-        class G3Field_Full { label = "G3 Full"; description = "Full G3Field uniform"; };
-        class G3Field_Half { label = "G3 Half"; description = "Half G3Field uniform"; };
-        class G3Field_S { label = "G3 S"; description = "Short G3Field variant"; };
-        class G3Field_Full_Roll { label = "G3 Full Roll"; description = "Full G3Field with rolled sleeves"; };
-        class G3Field_Half_Roll { label = "G3 Half Roll"; description = "Half G3Field with rolled sleeves"; };
-        class G3Field_S_Roll { label = "G3 S Roll"; description = "Short G3Field with rolled sleeves"; };
-        class PCU_Full { label = "PCU Full"; description = "Full PCU uniform"; };
-        class CCTRG_PCU_Half { label = "PCU Half"; description = "Half PCU uniform"; };
-        class PCU_S { label = "PCU S"; description = "Short PCU variant"; };
-        class Tshirt { label = "Tshirt"; description = "Lightweight T-shirt variant"; };
+class RTG_BJ_G3_Casual
+{
+    label = "BLACK JACK G3 Casual";
+    author = "Shrike";
+    options[] = {"pants", "sleeves", "gloves"};
+    class pants
+    {
+        label = "Pants";
+        values[] = {"jeans", "urban"};
+        class jeans { label = "Jeans"; };
+        class urban { label = "Urban Pants"; };
+    };
+    class sleeves
+    {
+        label = "Sleeves";
+        values[] = {"full", "roll", "roll2", "cut", "qr", "qr2"};
+        class full { label = "Full"; };
+        class roll { label = "Rolled"; };
+        class roll2 { label = "Rolled High"; };
+        class cut { label = "Cut"; };
+        class qr { label = "QR"; };
+        class qr2 { label = "QR2"; };
+    };
+    class gloves
+    {
+        label = "Gloves";
+        values[] = {"yes", "no"};
+        class yes { label = "Gloves"; };
+        class no { label = "No Gloves"; };
+    };
+};
+
+class RTG_BJ_Rugby
+{
+    label = "BLACK JACK Rugby";
+    author = "Shrike";
+    options[] = {"top", "pants", "gloves"};
+    class top
+    {
+        label = "Top";
+        values[] = {"std", "std_ut", "ls"};
+        class std { label = "Tucked"; };
+        class std_ut { label = "Untucked"; };
+        class ls { label = "Long Sleeve"; };
+    };
+    class pants
+    {
+        label = "Pants";
+        values[] = {"g3", "field", "field2"};
+        class g3 { label = "G3 Combat"; };
+        class field { label = "Field Pants"; };
+        class field2 { label = "Field Pants 2"; };
+    };
+    class gloves
+    {
+        label = "Gloves";
+        values[] = {"yes", "no"};
+        class yes { label = "Gloves"; };
+        class no { label = "No Gloves"; };
+    };
+};
+
+class RTG_BJ_Rugby_Casual
+{
+    label = "BLACK JACK Rugby Casual";
+    author = "Shrike";
+    options[] = {"top", "pants", "gloves"};
+    class top
+    {
+        label = "Top";
+        values[] = {"std", "std_ut", "ls"};
+        class std { label = "Tucked"; };
+        class std_ut { label = "Untucked"; };
+        class ls { label = "Long Sleeve"; };
+    };
+    class pants
+    {
+        label = "Pants";
+        values[] = {"jeans", "urban"};
+        class jeans { label = "Jeans"; };
+        class urban { label = "Urban Pants"; };
+    };
+    class gloves
+    {
+        label = "Gloves";
+        values[] = {"yes", "no"};
+        class yes { label = "Gloves"; };
+        class no { label = "No Gloves"; };
+    };
+};
+
+class RTG_BJ_PCU
+{
+    label = "BLACK JACK PCU";
+    author = "Shrike";
+    options[] = {"top", "pants", "gloves"};
+    class top
+    {
+        label = "Top";
+        values[] = {"std", "std_ut"};
+        class std { label = "Tucked"; };
+        class std_ut { label = "Untucked"; };
+    };
+    class pants
+    {
+        label = "Pants";
+        values[] = {"g3", "field", "field2"};
+        class g3 { label = "G3 Combat"; };
+        class field { label = "Field Pants"; };
+        class field2 { label = "Field Pants 2"; };
+    };
+    class gloves
+    {
+        label = "Gloves";
+        values[] = {"yes", "no"};
+        class yes { label = "Gloves"; };
+        class no { label = "No Gloves"; };
+    };
+};
+
+class RTG_BJ_Tshirt
+{
+    label = "BLACK JACK T-shirt";
+    author = "Shrike";
+    options[] = {"top", "pants", "gloves"};
+    class top
+    {
+        label = "Top";
+        values[] = {"tshirt", "tshirt_ut", "compression"};
+        class tshirt { label = "T-shirt"; };
+        class tshirt_ut { label = "T-shirt Untucked"; };
+        class compression { label = "Compression"; };
+    };
+    class pants
+    {
+        label = "Pants";
+        values[] = {"g3", "field", "field2"};
+        class g3 { label = "G3 Combat"; };
+        class field { label = "Field Pants"; };
+        class field2 { label = "Field Pants 2"; };
+    };
+    class gloves
+    {
+        label = "Gloves";
+        values[] = {"yes", "no"};
+        class yes { label = "Gloves"; };
+        class no { label = "No Gloves"; };
+    };
+};
+
+class RTG_BJ_Tshirt_Casual
+{
+    label = "BLACK JACK T-shirt Casual";
+    author = "Shrike";
+    options[] = {"top", "pants", "gloves"};
+    class top
+    {
+        label = "Top";
+        values[] = {"tshirt", "tshirt_ut", "compression"};
+        class tshirt { label = "T-shirt"; };
+        class tshirt_ut { label = "T-shirt Untucked"; };
+        class compression { label = "Compression"; };
+    };
+    class pants
+    {
+        label = "Pants";
+        values[] = {"jeans", "urban"};
+        class jeans { label = "Jeans"; };
+        class urban { label = "Urban Pants"; };
+    };
+    class gloves
+    {
+        label = "Gloves";
+        values[] = {"yes", "no"};
+        class yes { label = "Gloves"; };
+        class no { label = "No Gloves"; };
     };
 };
