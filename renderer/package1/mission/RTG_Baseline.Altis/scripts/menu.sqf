@@ -27,4 +27,4 @@ player addAction ["<t color='#ff6666'>Reset (if a test got stuck)</t>", {
     false call RTGB_fnc_camera;
     RTGB_busy = false;
     hint "Reset. Units from a stuck visibility, sight, bullet or sensor test stay on the map: restart the mission to clear them.";
-}, nil, 0, false, true, "", ""];
+}, nil, 0, false, true, "", "RTGB_busy"];

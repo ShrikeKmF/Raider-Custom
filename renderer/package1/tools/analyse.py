@@ -79,6 +79,8 @@ def cmd_rpt(args):
             meta[d[0]] = (d[2], d[3])
         elif kind == "frames":
             run, rep, ovd, _start, chunk = d
+            if str(run).startswith("profile_"):
+                continue  # profiling build with capture hitches: not comparable with stable runs
             frames[(run, rep, ovd)].extend(chunk)
         elif kind == "step":
             run, rep, ovd, _actual, acc, _st = d

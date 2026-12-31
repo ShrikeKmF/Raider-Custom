@@ -70,6 +70,8 @@ def main():
         sys.exit("No distant-unit run found in this RPT.")
     run = args.run or list(starts)[-1]
     _, szx, szy, szw, szh, count, views, *_ = starts[run]
+    if not (isinstance(views, list) and views and all(isinstance(v, list) and isinstance(v[0], str) for v in views)):
+        sys.exit("This RPT is from an older version of the test mission. Run the distant-unit test again with this version.")
     view_names = [v[0] for v in views]
     name_re = re.compile(rf"^{re.escape(run)}_(?P<view>{'|'.join(map(re.escape, view_names))})_"
                          r"(?P<mode>none|feature)_(?P<ovd>\d+)_(?P<what>units2|units|empty)$")
@@ -89,6 +91,8 @@ def main():
         images[(m["view"], m["mode"], int(m["ovd"]), m["what"])] = p
 
     steps = sorted({k[2] for k in images})
+    if not steps:
+        sys.exit("No usable screenshots for this run. Check the Screenshots folder limit and run the test again.")
     top = max(steps)
     ids = sorted({i for v in view_names for i in layout[(run, v)]})
     info = {}
@@ -124,11 +128,13 @@ def main():
     left_out = [i for i in ids if i not in scored]
 
     missing = defaultdict(set)  # (mode, ovd) -> ids
+    tested = defaultdict(set)   # (mode, ovd) -> views with a usable pair
     for mode in ("none", "feature"):
         for ovd in steps:
             for v in view_names:
                 if (v, mode, ovd, "units") not in images or (v, mode, ovd, "empty") not in images:
                     continue
+                tested[(mode, ovd)].add(v)
                 u = load(images[(v, mode, ovd, "units")])
                 e = load(images[(v, mode, ovd, "empty")])
                 for (rv, i), (b, rs) in ref.items():
@@ -144,19 +150,36 @@ def main():
     total = len(scored)
     print(f"## Distant-unit test {run}\n")
     print(f"{len(ids)} objects placed, {len(view_names)} views. {total} scored (clearly visible at {top} m in at least one view).\n")
-    print("| Feature types | Object distance (m) | Drawn | Missing infantry | Missing vehicles | Missing fortifications | Nearest missing (m) |")
-    print("|---|---:|---:|---:|---:|---:|---:|")
+    # An object is untested at a step if any view it was scored in has no usable screenshot pair there.
+    ref_views = defaultdict(set)
+    for (v, i) in ref:
+        ref_views[i].add(v)
+    untested = {}
     for mode in ("none", "feature"):
         for ovd in steps:
+            done = tested.get((mode, ovd), set())
+            untested[(mode, ovd)] = {i for i in scored
+                                     if not ref_views[i] <= done and i not in missing.get((mode, ovd), ())}
+
+    print("| Feature types | Object distance (m) | Drawn | Missing infantry | Missing vehicles | Missing fortifications | Nearest missing (m) | Not tested |")
+    print("|---|---:|---:|---:|---:|---:|---:|---:|")
+    for mode in ("none", "feature"):
+        for ovd in steps:
+            if not tested.get((mode, ovd)):
+                print(f"| {mode} | {ovd} | no screenshots | | | | | {total} |")
+                continue
             miss = [info[i] for i in missing.get((mode, ovd), ())]
+            unt = len(untested[(mode, ovd)])
             k = defaultdict(int)
             for o in miss:
                 k[o[1]] += 1
             near = min((o[3] for o in miss), default=None)
-            print(f"| {mode} | {ovd} | {total - len(miss)}/{total} | {k['inf']} | {k['veh']} | {k['static']} | {near if near is not None else '-'} |")
+            print(f"| {mode} | {ovd} | {total - len(miss) - unt}/{total} | {k['inf']} | {k['veh']} | {k['static']} | "
+                  f"{near if near is not None else '-'} | {unt} |")
     print()
     for mode in ("none", "feature"):
-        ok = [ovd for ovd in steps if not missing.get((mode, ovd))]
+        ok = [ovd for ovd in steps
+              if tested.get((mode, ovd)) and not missing.get((mode, ovd)) and not untested[(mode, ovd)]]
         print(f"Shortest object distance with nothing missing ({mode}): {min(ok) if ok else 'none of the steps'}")
 
     print("\nLeft out (not clearly visible in any view, even at the longest distance):\n")

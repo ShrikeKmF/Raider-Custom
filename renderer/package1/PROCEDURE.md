@@ -11,7 +11,7 @@ uses, and how much of the frame is drawing against simulation.
 | Question | Test | Who runs it |
 |---|---|---|
 | How much faster is a short object distance? | Bench sweep, YAAB | All three PCs |
-| What do AI and combat cost? What do moving units cost? | Bench: battle, idle and frozen units | All three PCs |
+| What do AI and combat cost? What does simulating standing units cost? | Bench: battle, idle and frozen units | All three PCs |
 | Is the CPU the limit? | 720p and 1440p runs | All three PCs |
 | How many cores does Arma use, and is the main thread full? | Per-core log in every capture | All three PCs |
 | Do allocator and thread options change anything? | Launch option runs | All three PCs |
@@ -41,7 +41,7 @@ uses, and how much of the frame is drawing against simulation.
   profile in `Arma 3 - Other Profiles`). Arma stops saving screenshots when that folder passes its size limit
   (`maxScreenShotFolderSizeMB` in your `.Arma3Profile`, about 250 MB by default). Set it to 2000 for the test.
 
-If a test gets stuck, use **Reset (if a test got stuck)** from the action menu, or restart the mission.
+If a test gets stuck, use **Reset (if a test got stuck)** from the action menu, or restart the mission. Reset doesn't stop a test that is still running, so only use it when nothing has moved on screen for a few minutes.
 
 **Install the test mission.**
 
@@ -70,8 +70,8 @@ From the action menu:
 2. **Bench: idle units (AI off, still animated).** Same soldiers, AI off, still simulated. About 17 minutes.
 3. **Bench: frozen units (AI off).** Same soldiers, simulation off: no AI, animation or physics. About 17 minutes.
 
-Battle minus idle is the cost of AI and combat (shooting, bullets, effects). Idle minus frozen is the cost
-of simulating the units themselves. Optional, if time allows: **Bench: no units**.
+Battle minus idle is the cost of AI and combat (moving, shooting, bullets, effects). Idle minus frozen is the cost
+of simulating the units standing in place. Optional, if time allows: **Bench: no units**.
 
 Start `capture.ps1` for the per-core log during one battle run:
 `.\capture.ps1 -Label bench_battle -Seconds 900 -Delay 30`
