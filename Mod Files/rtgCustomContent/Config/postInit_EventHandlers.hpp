@@ -8,9 +8,9 @@ class Extended_PostInit_EventHandlers
     {
         init = "[] spawn { waitUntil {!isNull player}; [player] call rtg_fnc_unconIcon; };";
     };
-    class RTG_Default_Loadouts
+    class RTG_Role_Arsenal
     {
-        init = "[] spawn { waitUntil {!isNil 'cba_settings_ready'}; call rtg_fnc_addLoadouts; };";
+        init = "call rtg_fnc_arsenalInit;";
     };
 };
 

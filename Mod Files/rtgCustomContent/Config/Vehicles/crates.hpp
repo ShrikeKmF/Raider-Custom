@@ -52,7 +52,7 @@ class rtg_wheelsBox: Box_NATO_AmmoVeh_F
 	// Clear Backpacks
 	class TransportBackpacks {};
 };
-// RTG Arsenal Box: full ACE Arsenal (with the RTG default loadouts) and crate spawns
+// RTG Arsenal Box: role selector and role-filtered ACE Arsenal (ACE interact), plus crate spawns
 class Box_NATO_Equip_F;
 class rtg_ArsenalBox: Box_NATO_Equip_F
 {
@@ -72,11 +72,11 @@ class rtg_ArsenalBox: Box_NATO_Equip_F
 
 	class UserActions
 	{
-		class rtg_openAceArsenal
+		class rtg_spawnResupply
 		{
-			displayName = "<t color='#ffff00'>Open ACE Arsenal</t>";
-			displayNameDefault = "<t color='#ffff00'>Open ACE Arsenal</t>";
-			priority = 10;
+			displayName = "<t color='#ffffff'>Spawn Resupply Crate</t>";
+			displayNameDefault = "<t color='#ffffff'>Spawn Resupply Crate</t>";
+			priority = 1;
 			radius = 10;
 			position = "camera";
 			showWindow = 1;
@@ -84,16 +84,9 @@ class rtg_ArsenalBox: Box_NATO_Equip_F
 			onlyForPlayer = 1;
 			shortcut = "";
 			condition = "alive this";
-			statement = "[this, player, true] call ace_arsenal_fnc_openBox;";
-		};
-		class rtg_spawnResupply: rtg_openAceArsenal
-		{
-			displayName = "<t color='#ffffff'>Spawn Resupply Crate</t>";
-			displayNameDefault = "<t color='#ffffff'>Spawn Resupply Crate</t>";
-			priority = 1;
 			statement = "[this, 'rtg_BasicSupply'] call rtg_fnc_spawnCrate;";
 		};
-		class rtg_spawnWheels: rtg_openAceArsenal
+		class rtg_spawnWheels: rtg_spawnResupply
 		{
 			displayName = "<t color='#ffffff'>Spawn Wheels Crate</t>";
 			displayNameDefault = "<t color='#ffffff'>Spawn Wheels Crate</t>";

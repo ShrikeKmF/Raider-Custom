@@ -109,7 +109,20 @@ class CfgFunctions {
             class checkPouchUses {};
             class unconIcon {};
             class spawnCrate {};
-            class addLoadouts {};
+        };
+        class Arsenal {
+            file = "rtgCustomContent\functions\arsenal";
+            class arsenalInit {};
+            class arsenalCamo {};
+            class arsenalItems {};
+            class roleData {};
+            class roleKit {};
+            class openRoleSelect {};
+            class populateRoles {};
+            class onRoleSelect {};
+            class confirmRole {};
+            class applyRole {};
+            class checkLoadout {};
         };
     };
 };
@@ -130,6 +143,7 @@ class CfgFunctions {
 #include "\rtgCustomContent\Config\UI\Main Menu Join Button.hpp"
 #include "\rtgCustomContent\Config\UI\Map Markers.hpp"
 #include "\rtgCustomContent\Config\UI\Intro Video.hpp"
+#include "\rtgCustomContent\Config\UI\Role Select.hpp"
 
 // General
 #include "\rtgCustomContent\Config\cfgAmmo.hpp"

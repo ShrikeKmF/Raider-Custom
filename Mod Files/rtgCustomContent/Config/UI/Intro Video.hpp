@@ -1,4 +1,5 @@
 ﻿class RscVideo;
+class RscStructuredText;
 class RscTitles {
     class SplashArma3 {
         class Picture: RscVideo {
@@ -10,4 +11,5 @@ class RscTitles {
             text = "\rtgCustomContent\Video\rtgIntro.ogv";
         };
     };
+    #include "Role Arsenal HUD.hpp"
 };
