@@ -208,6 +208,12 @@ class CfgMagazineWells
 			"rtg_fn57_20Rnd"
 		};
 	};
+	class CBA_57x28_FN57_Mk3 {
+		RTG_Magazines[] =
+		{
+			"rtg_fn57_20Rnd"
+		};
+	};
 
 	// .300 Blackout
     class CBA_300BLK_STANAG {

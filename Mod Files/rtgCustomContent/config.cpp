@@ -53,6 +53,7 @@ class CfgPatches {
             "BJ_Tshirt_Jeans_Urban",
             "ICM_XM7",
             "qav_marshall",
+            "MPP_PISTOLS",
             "rhsusf_c_weapons",
             "rhs_c_weapons",
             "A3_Data_F",

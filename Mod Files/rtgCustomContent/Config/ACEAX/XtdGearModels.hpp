@@ -10,7 +10,6 @@ class XtdGearModels
     {
         #include "Primary Weapons.hpp"
         #include "Extra.hpp"
-        #include "Uniforms.hpp"
     };
     class CfgVehicles
     {

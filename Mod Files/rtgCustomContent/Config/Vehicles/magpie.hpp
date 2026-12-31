@@ -9,6 +9,8 @@ class rtg_magpie : I_Heli_light_03_dynamicLoadout_F
     scope = 2;
     side = WEST;
     faction = "Raider_Tactical_F";
+    crew = "B_Helipilot_F";
+    typicalCargo[] = {"B_Helipilot_F"};
     ace_cargo_space = 4;
     RTG_Vehicle_Gear_Rotary
 }
@@ -19,4 +21,6 @@ class rtg_magpie_g : rtg_magpie
     scope = 2;
     side = RESISTANCE;
     faction = "Raider_Tactical_G_F";
+    crew = "I_helipilot_F";
+    typicalCargo[] = {"I_helipilot_F"};
 }
