@@ -3,9 +3,8 @@
 Plan only. Nothing here is built. This is the plan's package 13, split into packages.
 
 Level 2 reads object and animation data from Arma's memory and stops Arma's own draw preparation. Jono
-reports written permission from Bohemia (31 Dec 2026). **Before any level 2 code is written, a copy of
-that permission, or its exact wording, goes in `renderer/docs/permission/` (not in a public place), and
-13.0 below is done.**
+reports written permission from Bohemia (31 Dec 2026). Jono confirmed on 1 Jan 2027 that it covers this work and does not cover BattlEye. Keep a copy of the
+letter with the group's records, not in this repo.
 
 ## What does not change
 
@@ -31,7 +30,7 @@ that permission, or its exact wording, goes in `renderer/docs/permission/` (not 
 
 | # | Package | Size | Done when |
 |---|---|---|---|
-| 13.0 | Permission on file | S | Wording saved. It answers: does it cover reading memory, patching code, disassembling shaders, reading P3D/WRP files directly, and sharing the mod with members? Any "no" removes that part below. |
+| 13.0 | Permission on file | S | Jono confirmed (1 Jan 2027): it covers level 2 as planned here and does not cover BattlEye. Still to do: keep a copy with the group's records, and confirm it covers 13.7 (direct file reading, shader disassembly) before that package. |
 | 13.1 | Engine map for one game build | H | For one pinned build: where the object list, each object's transform, model, LOD choice and animation state are, and where draw preparation starts. Found on a member's own install. Written down as a data file per build (offsets and byte signatures), like `shader_table.json`. No Bohemia code is copied into the repo. |
 | 13.2 | Version module | M | All build-specific code in `src/engine/` behind one interface, wired into `src/safety`: a new `level2` level, an **exact** build match (no `2.20.*` wildcards) plus byte-signature check, and the existing crash marker. Any mismatch or unknown build: level 2 stays off and level 1 carries on. DESIGN.md gets a level 2 section. |
 | 13.3 | Read-only object reader | H | Each frame, at a safe point after simulation and before draw preparation, read the visible-set objects into the scene. Cross-checked against level 1's capture data for a whole session: same objects, positions within 0.1 m. Nothing is written to Arma's memory yet. |
