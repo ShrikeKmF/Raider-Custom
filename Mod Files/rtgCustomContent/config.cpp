@@ -27,6 +27,7 @@ class CfgPatches {
                 "rtg_b_pltmedic",
                 "rtg_b_droneop",
                 "rtg_b_pilot",
+                "rtg_b_crewman",
                 "rtg_i_sc",
                 "rtg_i_tl",
                 "rtg_i_ar",
@@ -38,6 +39,7 @@ class CfgPatches {
                 "rtg_i_pltmedic",
                 "rtg_i_droneop",
                 "rtg_i_pilot",
+                "rtg_i_crewman",
                 // Editor Modules
                 "rtgModuleAISkill", 
                 "rtgModulePathing",

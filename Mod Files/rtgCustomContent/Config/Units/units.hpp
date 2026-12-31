@@ -79,3 +79,6 @@ RTG_UNIT(droneop,"UAV","Drone Operator","RTG_MEN_PHQ","iconMan",0)
 
 // Firebrand
 RTG_UNIT(pilot,"PIL","Pilot","RTG_MEN_FIREBRAND","iconMan",0)
+
+// Vehicle crew
+RTG_UNIT(crewman,"CRW","Crewman","RTG_MEN_CREW","iconMan",0)

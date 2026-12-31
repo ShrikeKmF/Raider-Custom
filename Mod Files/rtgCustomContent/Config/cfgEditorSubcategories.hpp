@@ -25,4 +25,9 @@
 		displayName = "Men (Firebrand)";
 		scope = 2;
 	};
+	class RTG_MEN_CREW
+	{
+		displayName = "Men (Vehicle Crew)";
+		scope = 2;
+	};
 };

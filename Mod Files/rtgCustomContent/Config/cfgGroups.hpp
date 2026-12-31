@@ -1,7 +1,7 @@
 // RTG prefab groups for Eden and Zeus, from the Team Layouts/Equipment sheet.
 // A section is two fire teams: Blue (Section Commander, Autorifleman, Anti Tank,
 // Medic) and Red (Team Leader, Autorifleman, Anti Tank, Ammo Bearer).
-// Vehicle groups spawn with their config crew: RTG Ammo Bearers in the ISVs,
+// Vehicle groups spawn with their config crew: RTG Crewmen in the ISVs,
 // RTG Pilots in the Ghost Hawks.
 
 class CfgGroups
