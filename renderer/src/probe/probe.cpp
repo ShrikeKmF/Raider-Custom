@@ -364,10 +364,11 @@ public:
             }
             if (n > 0 && n < static_cast<int>(sizeof(row))) {
                 if (st.timed)
-                    std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",%.4f,%.4f,%.4f,%.4f,%u,%u,%u\r\n", st.d3dMsImmediate, st.d3dMsDeferred,
-                                  st.hookMsImmediate, st.hookMsDeferred, st.callsImmediate, st.callsDeferred, st.deferredContexts);
+                    std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",%.4f,%.4f,%.4f,%.4f,%u,%u,%u,%llu\r\n", st.d3dMsImmediate, st.d3dMsDeferred,
+                                  st.hookMsImmediate, st.hookMsDeferred, st.callsImmediate, st.callsDeferred, st.deferredContexts,
+                                  static_cast<unsigned long long>(st.cbBytesCopied));
                 else
-                    std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",,,,,,,\r\n");
+                    std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",,,,,,,,%llu\r\n", static_cast<unsigned long long>(st.cbBytesCopied));
             }
             std::lock_guard<std::mutex> guard(s.lock);
             s.frameRows += row;
@@ -511,7 +512,7 @@ void start(const std::wstring& rootFolder, const std::string& gameVersion) {
     std::string header = "frame,time_s,frame_ms,sampled,draws,draws_deferred,command_lists,passes,dispatches,clears,buffer_writes,"
                          "draws_to_backbuffer,fullscreen_draws,depth_only_draws,draws_unknown_shader";
     for (int k = 0; k < capture::kPassKinds; ++k) header += std::string(",draws_") + passKindName(static_cast<PassKind>(k));
-    header += ",ui_first_draw,d3d_ms_immediate,d3d_ms_deferred,hook_ms_immediate,hook_ms_deferred,calls_immediate,calls_deferred,deferred_contexts\r\n";
+    header += ",ui_first_draw,d3d_ms_immediate,d3d_ms_deferred,hook_ms_immediate,hook_ms_deferred,calls_immediate,calls_deferred,deferred_contexts,cb_bytes_copied\r\n";
     appendFile(s.framesPath, header);
     appendFile(s.passesPath, "frame,first_draw,draws,kind,width,height,has_colour,has_depth,gpu_ms\r\n");
     setDumpFolder(s.folder + L"\\shaders");

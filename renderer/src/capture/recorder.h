@@ -58,6 +58,7 @@ struct FrameStats {
     uint32_t unrecordedDraws = 0;      // in command lists recorded before full recording was switched on; not in 'draws'
     uint32_t passes = 0;
     uint32_t dispatches = 0, clears = 0, bufferWrites = 0;
+    uint64_t cbBytesCopied = 0;        // constant-buffer bytes the hooks copied this frame (0 on probe frames that are not samples)
     uint32_t drawsByKind[kPassKinds] = {};   // by the role of the draw's shaders; all Unknown until the table has roles
     uint32_t drawsToBackBuffer = 0, fullScreenDraws = 0, depthOnlyDraws = 0;
     uint32_t drawsUnknownShader = 0;   // a shader was bound that was created before the hooks went in
@@ -74,6 +75,9 @@ struct FrameStats {
     double hookMsMainThread = 0, hookMsOtherThreads = 0;
 };
 constexpr uint32_t kTimingEvery = 32;
+// The probe (Stats mode) times its samples, and one plain frame in this many so the cost of a frame that
+// is not a sample is known too.
+constexpr uint32_t kPlainTimingEvery = 256;
 FrameStats lastStats();
 uint64_t currentFrame();   // number of the frame being recorded
 // For listeners that run after the recorder, on the immediate context's thread only:

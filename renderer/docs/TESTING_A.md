@@ -113,7 +113,22 @@ Three measurements, in this order:
 With the renderer running, only the constant buffers the shader table names a field in are copied per
 draw (none while the table is empty); probe samples still copy every declared slot.
 
-In every mode one frame in 32 is timed call by call, and `status` → `timings.hookMsMainThread`
+In probe mode constant-buffer contents are kept only on sampled frames (and the frame before each).
+A buffer Arma fills once and never again (a static per-material buffer, say) was last written on a frame
+that was not kept, so it can be **absent from a sampled frame's draws**; the probe then finds no matrix
+candidates in it. That is a limit of the cheap probe, not a fault in the table. `probe_*.csv` has
+`cb_bytes_copied` per frame: 0 on plain frames, and on kept frames the bytes carried for Arma's uploads.
+
+On kept frames Arma's DISCARD maps of constant buffers are handed our memory and copied forward at Unmap.
+If that were ever wrong it would show as geometry flickering or jumping on exactly the sampled frames
+(every 30th in probe mode): report it with the log.
+
+After `shutdown` the log says "hooks removed, except the ones that note what Arma creates": between
+missions the device's Create* hooks stay in so the next mission can identify shaders made meanwhile.
+`set enabled 0`, any safety "off" and BattlEye appearing take those out too, within half a second.
+
+In every mode some frames are timed call by call (probe: the samples and one plain frame in 256;
+renderer: one frame in 32), and `status` → `timings.hookMsMainThread`
 (`hookMsOtherThreads`, `hookTimedFrame`) gives our own time inside Arma's D3D11 calls for the newest such
 frame. It includes part of the timing's own cost (four counter reads per call), so it is an upper bound;
 timing every frame would cost more than the hooks do. `counts.recordsMadeAtBind` counts objects first seen

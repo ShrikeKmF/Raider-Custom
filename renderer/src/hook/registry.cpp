@@ -4,9 +4,11 @@
 #include "capture/draw_meta.h"
 #include "probe/shader_registry.h"
 #include "probe/shader_table.h"
+#include "core/jobs.h"
 #include "core/log.h"
 #include <d3d11.h>
 #include <cstring>
+#include <malloc.h>
 #include <mutex>
 #include <unordered_map>
 
@@ -114,6 +116,7 @@ void resetRecord(ResourceRecord& r, void* resource, uint8_t kind) {
     r.snapshot.reset();
     r.version = r.snapshotVersion = 0;
     r.lock.unlock();
+    r.missed.store(false, std::memory_order_relaxed);
 }
 
 std::atomic<uint64_t> g_madeAtBind{0};
@@ -158,28 +161,49 @@ Registry& registry() {
 
 void ResourceRecord::writeShadow(const void* data, uint32_t size) {
     lock.lock();
-    if (shadow) {
+    if (shadow && !mapped) {
         memcpy(shadow.get(), data, size < width ? size : width);
         ++version;
     }
     lock.unlock();
+    missed.store(false, std::memory_order_relaxed);
+}
+
+void ResourceRecord::AlignedFree::operator()(uint8_t* p) const noexcept { _aligned_free(p); }
+
+uint8_t* ResourceRecord::beginWrite() {
+    lock.lock();   // waits out a snapshot copy in progress, so no reader ever sees a half-written buffer
+    uint8_t* memory = shadow.get();
+    mapped = memory != nullptr;
+    lock.unlock();
+    return memory;
+}
+
+void ResourceRecord::endWrite() {
+    lock.lock();
+    mapped = false;
+    ++version;
+    lock.unlock();
+    missed.store(false, std::memory_order_relaxed);
 }
 
 void ResourceRecord::adopt(const std::shared_ptr<const std::vector<uint8_t>>& contents) {
     lock.lock();
     if (shadow && contents) {
         size_t n = contents->size() < width ? contents->size() : width;
-        memcpy(shadow.get(), contents->data(), n);
+        if (!mapped) memcpy(shadow.get(), contents->data(), n);   // mapped: Arma is writing there; its Unmap decides the contents
         snapshot = contents;
         snapshotVersion = ++version;
     }
     lock.unlock();
+    missed.store(false, std::memory_order_relaxed);
 }
 
 std::shared_ptr<const std::vector<uint8_t>> ResourceRecord::latest() {
     std::shared_ptr<const std::vector<uint8_t>> result;
+    if (missed.load(std::memory_order_relaxed)) return result;
     lock.lock();
-    bool stale = shadow && version != 0 && (!snapshot || snapshotVersion != version);
+    bool stale = shadow && !mapped && version != 0 && (!snapshot || snapshotVersion != version);
     if (!stale) result = snapshot;
     uint32_t size = width;
     lock.unlock();
@@ -188,7 +212,7 @@ std::shared_ptr<const std::vector<uint8_t>> ResourceRecord::latest() {
     // Allocate outside the lock, then copy under it; if another upload slipped in between, the copy is simply newer.
     auto fresh = capture::acquireCbVector(size);
     lock.lock();
-    if (shadow && width == size) {
+    if (shadow && !mapped && width == size) {
         memcpy(fresh->data(), shadow.get(), size);
         snapshot = fresh;
         snapshotVersion = version;
@@ -248,7 +272,8 @@ ShaderRecord* registerShader(void* shader, const void* bytecode, size_t size, in
     rec->srvMask.store(0xFFFF, std::memory_order_relaxed);
     applyTable(*rec, shaderTable().find(key));
     rec->alive.store(true, std::memory_order_release);
-    probe::shaderCreated(rec, key, stage, bytecode, size);
+    // Between missions only the key is kept: the probe's reflection runs on job threads, and there are none then.
+    if (jobs::workerCount()) probe::shaderCreated(rec, key, stage, bytecode, size);
     return rec;
 }
 
@@ -266,7 +291,8 @@ ResourceRecord* registerBuffer(ID3D11Resource* buffer, const void* descIn, const
     const void* data = init ? init->pSysMem : nullptr;
     if (rec->constantBuffer) {
         rec->lock.lock();
-        rec->shadow.reset(new (std::nothrow) uint8_t[desc.ByteWidth]);
+        rec->shadow.reset(static_cast<uint8_t*>(_aligned_malloc((static_cast<size_t>(desc.ByteWidth) + 63) & ~static_cast<size_t>(63), 64)));
+        rec->mapped = false;
         if (rec->shadow && data) {
             memcpy(rec->shadow.get(), data, desc.ByteWidth);
             rec->version = 1;

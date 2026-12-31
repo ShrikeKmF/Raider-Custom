@@ -2,10 +2,12 @@
     RTG_fnc_mapScanStep: one frame's share of the map walk started by fn_mapScan.sqf.
     Works until the time budget for this frame is used, then returns; state is kept in RTG_scan.
 
-    Objects: the map is cut into 100 m square tiles. For each tile nearestTerrainObjects is asked for the
-    circle around the tile (2D mode, unsorted) and only objects whose position lies inside the square are
-    kept, so no object is sent twice. Four queries per tile give the class flag (vegetation, rock,
-    building, other) without touching each object's config.
+    Objects: the map is cut into 50 m square tiles. For each tile nearestTerrainObjects is asked for the
+    circle around the tile (2D mode, unsorted) and inAreaArray keeps the objects inside the square.
+    Four queries per tile give the class flag (vegetation, rock, building, other) without touching each
+    object's config. Each query is its own unit of work, and so is each object sent: the time budget is
+    tested between units, so one frame goes over it by at most one query. An object exactly on a tile
+    edge may be sent twice; the DLL keeps one. Objects outside the map square are not scanned.
 */
 private _s = RTG_scan;
 private _deadline = diag_tickTime + (_s get "budget");
@@ -36,9 +38,9 @@ private _flush = {
 };
 
 private _failed = false;
-// At least one unit of work every frame: diag_tickTime is a single-precision number of seconds, so
-// after some hours of play it moves in steps bigger than the budget and the deadline test alone could
-// stop the walk for good.
+// At least one unit of work every frame (one query or one object, never a whole tile): diag_tickTime is
+// a single-precision number of seconds, so after some hours of play it moves in steps bigger than the
+// budget and the deadline test alone could stop the walk for good.
 private _units = 0;
 while {(_units == 0 || {diag_tickTime < _deadline}) && !_failed} do {
     _units = _units + 1;
@@ -55,38 +57,50 @@ while {(_units == 0 || {diag_tickTime < _deadline}) && !_failed} do {
                 if (!(call _flush)) then {_failed = true};
                 _s set ["phase", [1, 2] select _stateOnly];
             };
+            // One query (or the list arithmetic) is one unit of work, so the deadline is tested between
+            // them: a tile in thick jungle is spread over several frames, never done in one.
             private _size = _s get "tile";
-            private _x0 = (_index % _side) * _size;
-            private _y0 = (floor (_index / _side)) * _size;
-            private _centre = [_x0 + _size / 2, _y0 + _size / 2];
+            private _centre = [((_index % _side) + 0.5) * _size, ((floor (_index / _side)) + 0.5) * _size];
             private _radius = _size * 0.7072;
-            // Edge tiles also keep objects that sit just past the map's edge.
-            private _minX = [_x0, -1e9] select (_x0 == 0);
-            private _minY = [_y0, -1e9] select (_y0 == 0);
-            private _maxX = [_x0 + _size, 1e9] select (_index % _side == _side - 1);
-            private _maxY = [_y0 + _size, 1e9] select (floor (_index / _side) == _side - 1);
-            private _inTile = {
-                private _p = getPosWorld _x;
-                (_p select 0) >= _minX && {(_p select 0) < _maxX} && {(_p select 1) >= _minY} && {(_p select 1) < _maxY}
-            };
-            private _all = (nearestTerrainObjects [_centre, [], _radius, false, true]) select _inTile;
-            _queue = [];
-            if (_stateOnly) then {
-                {_queue pushBack [_x, 0]} forEach (_all select {isObjectHidden _x || {damage _x >= 1}});
-            } else {
-                if (count _all > 0) then {
-                    private _plants = (nearestTerrainObjects [_centre, ["TREE", "SMALL TREE", "BUSH"], _radius, false, true]) select _inTile;
-                    private _rocks = (nearestTerrainObjects [_centre, ["ROCK", "ROCKS"], _radius, false, true]) select _inTile;
-                    private _buildings = (nearestTerrainObjects [_centre, ["BUILDING", "HOUSE", "CHURCH", "CHAPEL", "BUNKER", "FORTRESS", "VIEW-TOWER", "LIGHTHOUSE", "FUELSTATION", "HOSPITAL", "BUSSTOP", "TRANSMITTER", "STACK", "RUIN", "TOURISM", "WATERTOWER", "POWERSOLAR", "POWERWAVE", "POWERWIND"], _radius, false, true]) select _inTile;
-                    {_queue pushBack [_x, 8]} forEach _plants;
-                    {_queue pushBack [_x, 32]} forEach _rocks;
-                    {_queue pushBack [_x, 16]} forEach _buildings;
-                    {_queue pushBack [_x, 0]} forEach (_all - _plants - _rocks - _buildings);
+            // The square inside the query's circle, filtered by the engine, not by script.
+            private _square = [_centre, _size / 2, _size / 2, 0, true];
+            private _stage = _s get "stage";
+            private _queue = [];
+            private _tileDone = false;
+            if (_stage == 0) then {
+                private _all = (nearestTerrainObjects [_centre, [], _radius, false, true]) inAreaArray _square;
+                if (_stateOnly) then {
+                    _queue = (_all select {isObjectHidden _x || {damage _x >= 1}}) apply {[_x, 0]};
+                    _tileDone = true;
+                } else {
+                    if (count _all == 0) then {_tileDone = true} else {_s set ["all", _all]};
                 };
             };
-            _s set ["queue", _queue];
-            _s set ["queuePos", 0];
-            _s set ["tileIndex", _index + 1];
+            if (_stage == 1) then {
+                _s set ["plants", (nearestTerrainObjects [_centre, ["TREE", "SMALL TREE", "BUSH"], _radius, false, true]) inAreaArray _square];
+            };
+            if (_stage == 2) then {
+                _s set ["rocks", (nearestTerrainObjects [_centre, ["ROCK", "ROCKS"], _radius, false, true]) inAreaArray _square];
+            };
+            if (_stage == 3) then {
+                private _buildings = (nearestTerrainObjects [_centre, ["BUILDING", "HOUSE", "CHURCH", "CHAPEL", "BUNKER", "FORTRESS", "VIEW-TOWER", "LIGHTHOUSE", "FUELSTATION", "HOSPITAL", "BUSSTOP", "TRANSMITTER", "STACK", "RUIN", "TOURISM", "WATERTOWER", "POWERSOLAR", "POWERWAVE", "POWERWIND"], _radius, false, true]) inAreaArray _square;
+                private _plants = _s get "plants";
+                private _rocks = _s get "rocks";
+                _queue = (_plants apply {[_x, 8]}) + (_rocks apply {[_x, 32]}) + (_buildings apply {[_x, 16]})
+                    + (((_s get "all") - _plants - _rocks - _buildings) apply {[_x, 0]});
+                _s set ["all", []];
+                _s set ["plants", []];
+                _s set ["rocks", []];
+                _tileDone = true;
+            };
+            if (_tileDone) then {
+                _s set ["queue", _queue];
+                _s set ["queuePos", 0];
+                _s set ["tileIndex", _index + 1];
+                _s set ["stage", 0];
+            } else {
+                _s set ["stage", _stage + 1];
+            };
         } else {
             (_queue select _pos) params ["_object", "_class"];
             _s set ["queuePos", _pos + 1];

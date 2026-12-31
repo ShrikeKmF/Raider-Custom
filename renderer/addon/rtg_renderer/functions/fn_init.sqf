@@ -18,6 +18,9 @@ RTG_trialRunning = false;
 RTG_shutdownDone = false;
 RTG_mapEncrypted = false;
 RTG_forcedKeys = [];
+RTG_fullLevel = false;
+// Arma's config latitude is negative in the northern hemisphere. Read once: config lookups are slow.
+RTG_latitude = -(getNumber (configFile >> "CfgWorlds" >> worldName >> "latitude"));
 RTG_fovY = 1.2;
 RTG_sunDir = [0, 0, 1];
 RTG_scan = nil;
@@ -130,5 +133,13 @@ addMissionEventHandler ["ExtensionCallback", {
 addMissionEventHandler ["Ended", {call RTG_fnc_shutdown}];
 addMissionEventHandler ["MPEnded", {call RTG_fnc_shutdown}];
 
-call RTG_fnc_events;
-[] call RTG_fnc_mapScan;
+// The map database and its upkeep are only of use once the renderer can draw ("full" level). At probe
+// level nothing reads them, so neither the map walk nor the rescan runs and the probe measures Arma,
+// not this script. Anything but a clear "full" counts as probe.
+RTG_fullLevel = (["get", ["level"]] call RTG_fnc_ext) == "full";
+if (RTG_fullLevel) then {
+    call RTG_fnc_events;
+    [] call RTG_fnc_mapScan;
+} else {
+    diag_log text "[RTG renderer] probe level: no map scan, no rescan, no capture trial";
+};

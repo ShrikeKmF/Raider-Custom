@@ -5,6 +5,7 @@
 #include "safety/safety.h"
 #include "core/log.h"
 #include <windows.h>
+#include <intrin.h>
 #include <bit>
 #include <cstring>
 #include <mutex>
@@ -99,9 +100,11 @@ struct FrameState {
     uint32_t expectedFullScreen = 0;
     uint32_t stableFrames = 0;
     int64_t lastPresentTicks = 0;
+    uint64_t lastPresentTsc = 0;     // the processor's counter at the same moment: the hooks time calls with it
 };
 FrameState g_frame;
 double g_msPerTick = 0;
+double g_msPerTsc = 0;               // measured over the frame being finished; Present thread only
 
 std::mutex g_scriptLock;
 ScriptFrameState g_script;
@@ -439,14 +442,15 @@ private:
         st.dispatches += c.dispatches.exchange(0, std::memory_order_relaxed);
         st.clears += c.clears.exchange(0, std::memory_order_relaxed);
         st.bufferWrites += c.writes.exchange(0, std::memory_order_relaxed);
+        st.cbBytesCopied += c.cbBytes.exchange(0, std::memory_order_relaxed);
         if (s.deferred) {
-            st.d3dMsDeferred += static_cast<double>(total) * g_msPerTick;
-            st.hookMsDeferred += static_cast<double>(total - original) * g_msPerTick;
+            st.d3dMsDeferred += static_cast<double>(total) * g_msPerTsc;
+            st.hookMsDeferred += static_cast<double>(total - original) * g_msPerTsc;
             st.callsDeferred += calls;
             if (calls) ++st.deferredContexts;
         } else {
-            st.d3dMsImmediate += static_cast<double>(total) * g_msPerTick;
-            st.hookMsImmediate += static_cast<double>(total - original) * g_msPerTick;
+            st.d3dMsImmediate += static_cast<double>(total) * g_msPerTsc;
+            st.hookMsImmediate += static_cast<double>(total - original) * g_msPerTsc;
             st.callsImmediate += calls;
         }
     }
@@ -477,7 +481,17 @@ private:
         st.skippedDraws = sink.skipped;
         st.uiFirstDraw = uiFirst;
         st.composed = g_frame.composed;
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        if (g_frame.lastPresentTicks) st.frameMs = static_cast<double>(now.QuadPart - g_frame.lastPresentTicks) * g_msPerTick;
+        g_frame.lastPresentTicks = now.QuadPart;
+        // How long one tick of the processor's counter was during this frame, from the two clocks' spans.
+        const uint64_t tsc = __rdtsc();
+        g_msPerTsc = (st.frameMs > 0 && tsc > g_frame.lastPresentTsc) ? st.frameMs / static_cast<double>(tsc - g_frame.lastPresentTsc) : 0.0;
+        g_frame.lastPresentTsc = tsc;
+
         hook::detail::forEachContext(&harvest, &st);
+        if (g_msPerTsc <= 0) st.timed = false;   // first frame: the counter is not calibrated yet
         if (st.timed) {
             g_frame.hookTimedFrame = st.frameNumber;
             g_frame.hookMsMain = st.hookMsImmediate;
@@ -486,11 +500,6 @@ private:
         st.hookTimedFrame = g_frame.hookTimedFrame;
         st.hookMsMainThread = g_frame.hookMsMain;
         st.hookMsOtherThreads = g_frame.hookMsOthers;
-        LARGE_INTEGER now;
-        QueryPerformanceCounter(&now);
-        if (g_frame.lastPresentTicks) st.frameMs = static_cast<double>(now.QuadPart - g_frame.lastPresentTicks) * g_msPerTick;
-        g_frame.lastPresentTicks = now.QuadPart;
-
         f.draws.resize(sink.full ? sink.recorded : 0);
         f.cpuMsInD3D = st.timed ? st.d3dMsImmediate + st.d3dMsDeferred : 0;
         f.uiFirstDraw = uiFirst;   // field is 64-bit; UINT32_MAX still means "none"
@@ -566,7 +575,9 @@ private:
         g_deferredFull.store(full || sampledNext, std::memory_order_relaxed);
         hook::detail::setRecording(m != Mode::Off);
         g_cbFromTable.store(m == Mode::Full, std::memory_order_relaxed);
-        g_frame.callTimed = sampled || (m != Mode::Off && number % kTimingEvery == 0);
+        g_frame.callTimed = sampled || (m == Mode::Full && number % kTimingEvery == 0) || (m == Mode::Stats && number % kPlainTimingEvery == 1);
+        // Contents are wanted for every recorded draw; lists run in a full frame may be recorded the frame before.
+        hook::detail::setKeepConstantBuffers(full || sampledNext);
         hook::detail::setCallTiming(g_frame.callTimed);
         g_frame.timed = sampled;
         g_frame.composed = false;
@@ -633,6 +644,7 @@ void remove() {
     hook::removeListener(&g_recorder);
     g_added = false;
     hook::detail::setCallTiming(false);
+    hook::detail::setKeepConstantBuffers(true);   // the default until a frame says otherwise
     // The frame that was open is dropped: the exchange hands the same snapshot out again at the next start.
     g_frame = FrameState();
     g_counting.store(false, std::memory_order_relaxed);

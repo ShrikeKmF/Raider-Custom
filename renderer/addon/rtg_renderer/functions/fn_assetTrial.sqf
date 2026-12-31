@@ -22,6 +22,7 @@
 params [["_maxModels", 1e6]];
 if (!canSuspend) exitWith {_this spawn RTG_fnc_assetTrial};
 if (!RTG_active) exitWith {systemChat "RTG renderer is off: no capture trial."};
+if (!RTG_fullLevel) exitWith {systemChat "RTG renderer is at probe level: the capture trial needs the full level."};
 if (RTG_trialRunning) exitWith {};
 RTG_trialRunning = true;
 RTG_trialStop = false;

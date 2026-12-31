@@ -53,13 +53,23 @@ struct ResourceRecord {
     // 'shadow' is rewritten on every upload (no allocation); the shared snapshot is made only when a
     // recorded draw needs it, and reused by every draw until the next upload.
     SpinLock lock;                    // deferred-context threads read while the immediate thread writes
-    std::unique_ptr<uint8_t[]> shadow;
+    struct AlignedFree { void operator()(uint8_t* p) const noexcept; };
+    std::unique_ptr<uint8_t, AlignedFree> shadow;   // 64-byte aligned, width rounded up to 64 bytes
+    bool mapped = false;              // under 'lock': Arma is writing into 'shadow' right now (see beginWrite)
     uint32_t version = 0, snapshotVersion = 0;   // version 0 = contents never seen (created before the hooks, not yet uploaded)
     std::shared_ptr<const std::vector<uint8_t>> snapshot;
+    // An upload went by while contents were not being kept (a probe frame that is not a sample): what is
+    // held here is old, and latest() gives nothing until the next upload that is kept.
+    std::atomic<bool> missed{false};
 
     void writeShadow(const void* data, uint32_t size);
     void adopt(const std::shared_ptr<const std::vector<uint8_t>>& contents);   // a deferred upload reached the immediate context
     std::shared_ptr<const std::vector<uint8_t>> latest();
+    // A DISCARD map on the immediate context: Arma writes straight into 'shadow' (which still holds the
+    // buffer's last contents) between these two, instead of into the driver's memory. While it does,
+    // latest() hands out the snapshot from before and copies nothing. Null: no shadow, do not substitute.
+    uint8_t* beginWrite();
+    void endWrite();
 };
 
 struct ViewRecord {

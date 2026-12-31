@@ -57,8 +57,7 @@ private _mode = call {
 
 if (diag_frameNo % 60 == 0) then {
     call RTG_fnc_slowTick;
-    // Arma's config latitude is negative in the northern hemisphere.
-    private _latitude = -(getNumber (configFile >> "CfgWorlds" >> worldName >> "latitude"));
+    private _latitude = RTG_latitude;
     private _dayOfYear = dateToNumber date * 365;
     private _declination = -23.44 * cos (360 / 365 * (_dayOfYear + 10));
     private _hourAngle = 15 * (dayTime - 12);

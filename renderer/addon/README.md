@@ -43,7 +43,7 @@ refuses to run, and the addon prints one chat line saying the renderer is off. T
 |---|---|---|
 | `RTG_fnc_init` | 12 | postInit on clients: starts the DLL, reports `off:<reason>`, sets up the rest |
 | `RTG_fnc_frame` | 10 | every frame: camera, field of view, view mode, sun, weather, frame number |
-| `RTG_fnc_mapScan`, `RTG_fnc_mapScanStep` | 4 | walks the map in 100 m tiles inside a per-frame time budget |
+| `RTG_fnc_mapScan`, `RTG_fnc_mapScanStep` | 4 | full level only: walks the map in 50 m tiles, one engine query per unit of work, inside a per-frame time budget |
 | `RTG_fnc_scanTile` | 4 | debug: scans one tile and reports it |
 | `RTG_fnc_events` | 4 | destroyed, hidden and replaced objects while the mission runs |
 | `RTG_fnc_assetTrial` | 5 | the capture trial, started by the player only |

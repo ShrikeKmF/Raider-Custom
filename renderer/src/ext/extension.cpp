@@ -111,6 +111,7 @@ std::string commandGet(const Args& a) {
     if (key == "gameVersion") return safety::gameVersion();
     if (key == "crashedLastTime") return safety::crashedLastTime() ? "1" : "0";
     if (key == "cutOverActive") return runtime::cutOverActive() ? "1" : "0";
+    if (key == "level") return runtime::levelText();
     std::string value;
     return getSetting(key, value) ? value : std::string("error:unknown key");
 }

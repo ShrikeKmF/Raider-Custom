@@ -8,7 +8,23 @@ host-side tests with stand-in file and job code.
 Log file: `<Arma profile>\rtg_renderer\rtg_renderer.log`. SQF messages go to the RPT with the prefix
 `[RTG renderer]`. `call RTG_fnc_status` shows the DLL's status in a hint.
 
+## Probe level
+
+`["get", ["level"]] call RTG_fnc_ext` answers "probe" or "full". Anything but "full" is treated as
+probe: the map is not scanned, the rescan near the camera and the object events are not installed, and
+the capture trial refuses to start (nothing draws from them yet). The RPT says so once:
+`[RTG renderer] probe level: no map scan, no rescan, no capture trial`. Packages 4 and 5 below need the
+full level.
+
+What the addon still does every frame at probe level is `RTG_fnc_frame` (camera, sun, view mode, one
+extension call). Measure it in the debug console with `diag_codePerformance [{call RTG_fnc_frame}, [], 1000]`
+and write the result down; it is expected to be well under 0.1 ms, but that has not been measured.
+
 ## Package 4: map database
+
+The walk uses 50 m tiles and one engine query is one unit of work, so a frame goes over its budget by
+at most one query of a 36 m circle (or one object). Check this at full level in thick jungle with the
+probe's frame timings.
 
 ### One tile first
 
@@ -50,7 +66,7 @@ probe recovered. F11 then flips between Arma's image and Arma's image with the o
 
 Known limits to check during this test:
 - Positions cross from SQF as text with 3 decimals of a single-precision number: about 2 mm at 30 km.
-- Objects more than about 20 m outside the map's edge are not scanned.
+- Objects outside the map square are not scanned.
 - `nearestTerrainObjects` types decide the flags; anything not in the plant, rock or building lists is
   "other". The flags do not affect where the object is.
 
@@ -60,8 +76,8 @@ Known limits to check during this test:
    (the ruin). Write down whether `BuildingChanged` fired, and whether `EntityKilled` fired as well.
 2. Knock a tree over with a vehicle, and a wall, and a street lamp. Write down which of them
    `EntityKilled` reports (this is the unknown listed in `fn_events.sqf`), and how long the rescan near
-   the camera takes to report the rest (a round of the rescan is 36 frames or a little more, within
-   about 300 m). Check with the probe's timings that no frame in the round stands out.
+   the camera takes to report the rest (a round of the rescan is 144 cells of 50 m, one query every
+   fourth frame: about 10 s at 60 fps, within about 300 m). Check with the probe's timings that no frame in the round stands out.
 3. `hideObjectGlobal` on a house from the debug console: reported within a couple of seconds near the camera.
 4. A mission using the Eden "hide terrain objects" module far from the player: the state sweep after a
    cached start must report those objects; time how long the sweep takes to reach them.

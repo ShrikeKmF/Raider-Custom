@@ -11,8 +11,8 @@
       - Hiding (hideObjectGlobal, the Eden "hide terrain objects" module) raises no event at all.
       - "Killed" and "HandleDamage" handlers can be put on a terrain object one at a time, which is no use
         for a million objects.
-    So there is also a slow rescan around the camera, spread over the frames (one 100 m cell a frame,
-    about a millisecond of comparing), that checks each object's hidden and destroyed state against what
+    So there is also a slow rescan around the camera, spread over the frames (one 50 m cell every 4th
+    frame, at most half a millisecond of comparing a frame), that checks each object's hidden and destroyed state against what
     was last sent. It is the safety net for everything events miss.
 
     Changes are reported by model path and position, the same identity the map scan sent.
@@ -58,13 +58,15 @@ addMissionEventHandler ["EntityKilled", {
     };
 }];
 
-// The slow rescan: the 600 m square around the camera, cut into 36 cells of 100 m. Each frame at most
-// one cell is asked for (a small nearestTerrainObjects call) and objects are compared for about a
-// millisecond; a full round takes a second or two, with no single expensive frame.
+// The slow rescan: the 600 m square around the camera, cut into 144 cells of 50 m. At most one cell is
+// asked for every 4th frame (a 35 m nearestTerrainObjects call, cheap even in jungle) and at most half
+// a millisecond a frame goes on comparing; a full round takes about ten seconds. Only at full level:
+// fn_init.sqf does not call this function at probe level.
 RTG_rescanCell = 0;
 addMissionEventHandler ["EachFrame", {
     if (!RTG_active || {!isNil "RTG_scan"}) exitWith {};
-    private _deadline = diag_tickTime + 0.001;
+    private _deadline = diag_tickTime + 0.0005;
+    if (count RTG_rescanQueue == 0 && {diag_frameNo % 4 != 0}) exitWith {};
     if (count RTG_rescanQueue == 0) then {
         if (RTG_rescanCell == 0) then {
             // Once a round: mission-placed objects that have been deleted since they were sent are reported hidden.
@@ -79,12 +81,12 @@ addMissionEventHandler ["EachFrame", {
         };
         private _camera = positionCameraToWorld [0, 0, 0];
         private _centre = [
-            (floor ((_camera select 0) / 100) + (RTG_rescanCell % 6) - 2.5) * 100,
-            (floor ((_camera select 1) / 100) + (floor (RTG_rescanCell / 6)) - 2.5) * 100
+            (floor ((_camera select 0) / 50) + (RTG_rescanCell % 12) - 5.5) * 50,
+            (floor ((_camera select 1) / 50) + (floor (RTG_rescanCell / 12)) - 5.5) * 50
         ];
-        RTG_rescanCell = (RTG_rescanCell + 1) % 36;
-        // The circle around a 100 m cell; neighbours overlap a little, which only costs a repeat compare.
-        RTG_rescanQueue = nearestTerrainObjects [_centre, [], 71, false, true];
+        RTG_rescanCell = (RTG_rescanCell + 1) % 144;
+        // The circle around a 50 m cell; neighbours overlap a little, which only costs a repeat compare.
+        RTG_rescanQueue = nearestTerrainObjects [_centre, [], 36, false, true];
     };
     private _nothingKnown = count RTG_objState == 0;
     private _done = 0;

@@ -15,7 +15,9 @@ namespace rtg::hook {
 struct ActiveMap {
     void* resource = nullptr;
     ResourceRecord* rec = nullptr;
-    void* data = nullptr;
+    void* data = nullptr;                  // where Arma writes: the driver's memory, or the record's shadow when 'real' is set
+    void* real = nullptr;                  // the driver's memory, when Arma was handed the shadow instead
+    uint32_t size = 0;                     // bytes to carry forward to 'real' at Unmap (the buffer's width at Map)
     uint32_t subresource = 0;
     bool answered = false;   // a listener answered the Map; the original was not called, so Unmap must not be either
 };
@@ -23,9 +25,10 @@ struct ActiveMap {
 // Counters are written by the thread using the context and read at Present by the immediate thread;
 // relaxed atomics make that defined without a lock prefix on the writes.
 struct ContextCounters {
-    std::atomic<int64_t> ticksTotal{0};    // inside hooked calls, QPC ticks (only on timed frames)
+    std::atomic<int64_t> ticksTotal{0};    // inside hooked calls, processor counter ticks (only on timed frames)
     std::atomic<int64_t> ticksOriginal{0}; // of that, inside the original D3D11 function
     std::atomic<uint32_t> calls{0}, draws{0}, dispatches{0}, clears{0}, writes{0};
+    std::atomic<uint64_t> cbBytes{0};      // constant-buffer bytes copied by the hooks
     template <class T, class V> static void add(std::atomic<T>& a, V v) { a.store(a.load(std::memory_order_relaxed) + static_cast<T>(v), std::memory_order_relaxed); }
 };
 
@@ -53,10 +56,13 @@ ContextState* currentContext();
 void forEachContext(void (*fn)(ContextState&, void*), void* user);
 // Contents of a constant buffer as this context sees it now.
 std::shared_ptr<const std::vector<uint8_t>> constantBufferNow(ContextState& s, ResourceRecord* rec);
-// Per-call QPC timing on/off (probe, sampled frames). Costs four counter reads per hooked call while on.
+// Per-call timing on/off (timed frames). Costs four reads of the processor's counter per hooked call while on.
 void setCallTiming(bool on);
 // Recording switched fully off: hooks still track state, but upload shadows and listeners for draws are skipped.
 void setRecording(bool on);
+// Constant-buffer contents are kept (copied at every upload) only while this is on: every frame for the
+// renderer, sampled frames only for the probe. Off, an upload costs a lookup and a flag.
+void setKeepConstantBuffers(bool on);
 // False makes every hook a plain jump to the original (safety::trip). True only has effect while installed.
 void setLive(bool live);
 // Called when D3D11 destroys a tracked resource.

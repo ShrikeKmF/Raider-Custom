@@ -14,6 +14,7 @@
 #include "capture/recorder.h"
 #include "core/log.h"
 #include <MinHook.h>
+#include <intrin.h>
 #include <d3d11_1.h>
 #include <dxgi1_2.h>
 #include <mutex>
@@ -96,6 +97,12 @@ inline void flightLeave(ThreadData& t) noexcept {
 std::atomic<bool> g_live{false};           // hooks act (installed, and safety has not tripped)
 std::atomic<bool> g_installed{false};
 std::atomic<bool> g_recording{true};
+std::atomic<bool> g_keepCb{true};          // constant-buffer contents are kept at upload, until the recorder says which frames need them
+std::atomic<int32_t> g_substituted{0};     // DISCARD maps where Arma was handed our memory and Unmap has not carried it forward yet
+std::atomic<bool> g_noSubstitute{false};   // the hooks are about to come out: no new ones
+std::atomic<bool> g_creationLive{false};   // between missions: only the device's Create* hooks are in, and they only record
+std::atomic<bool> g_patched{false};        // some hook of ours is physically in Arma's functions (in use or not)
+std::vector<void*> g_usageTargets;         // hooked functions other than the device's Create* (context, swap chain)
 std::atomic<bool> g_timing{false};
 std::atomic<ID3D11Device*> g_device{nullptr};
 std::atomic<IDXGISwapChain*> g_swapChain{nullptr};
@@ -140,24 +147,26 @@ inline void fanOut(uint32_t interest, F&& call) noexcept {
     flightLeave(t);
 }
 
-inline int64_t qpcNow() {
-    LARGE_INTEGER v;
-    QueryPerformanceCounter(&v);
-    return v.QuadPart;
-}
+// The processor's own counter, not QueryPerformanceCounter: on a PC where Windows uses the platform timer
+// one QPC read takes about a microsecond, and four of them per call then swamp what is being measured
+// (the first real run showed 4.3 microseconds per call whatever the call was). The recorder converts
+// these ticks to milliseconds against QPC once per frame.
+inline int64_t tscNow() { return static_cast<int64_t>(__rdtsc()); }
 
 // Times one hooked call when the probe has timing on: whole detour, and the original inside it.
 struct CallScope {
     ContextState* s;
     int64_t start = 0, originalStart = 0, original = 0;
     explicit CallScope(ContextState* state) : s(state) {
-        if (s && g_timing.load(std::memory_order_relaxed)) start = qpcNow();
+        if (s && g_timing.load(std::memory_order_relaxed)) start = tscNow();
     }
-    void in() { if (start) originalStart = qpcNow(); }
-    void out() { if (start) original += qpcNow() - originalStart; }
+    void in() { if (start) originalStart = tscNow(); }
+    // A thread moved between processors whose counters differ can see time run backwards: such a span counts as nothing.
+    void out() { if (start) { const int64_t d = tscNow() - originalStart; if (d > 0) original += d; } }
     ~CallScope() {
         if (!start) return;
-        ContextCounters::add(s->counters.ticksTotal, qpcNow() - start);
+        const int64_t total = tscNow() - start;
+        ContextCounters::add(s->counters.ticksTotal, total > original ? total : original);
         ContextCounters::add(s->counters.ticksOriginal, original);
         ContextCounters::add(s->counters.calls, 1);
     }
@@ -349,7 +358,11 @@ ContextState* lookupContext(ID3D11DeviceContext* c, ThreadData& t) {
 void refreshContext(ContextState& s, ID3D11DeviceContext* c, ThreadData& t) noexcept {
     s.epoch = g_epoch.load(std::memory_order_relaxed);
     s.drawIndex = 0;
-    s.mapCount = 0;
+    // Maps where Arma holds our memory stay until their Unmap; everything else from before the gap goes.
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < s.mapCount; ++i)
+        if (s.maps[i].real) s.maps[kept++] = s.maps[i];
+    s.mapCount = kept;
     for (QueryRecord*& q : s.openQueries) q = nullptr;
     ++t.depth;
     try {
@@ -375,7 +388,7 @@ inline ContextState* enter(ID3D11DeviceContext* c) {
 }
 
 inline bool deviceTracked(ID3D11Device* d) {
-    if (!g_live.load(std::memory_order_relaxed) || t_thread.depth) return false;
+    if ((!g_live.load(std::memory_order_relaxed) && !g_creationLive.load(std::memory_order_relaxed)) || t_thread.depth) return false;
     // Before Arma's device is known every device is tracked: resources made early still get content keys.
     ID3D11Device* arma = g_device.load(std::memory_order_relaxed);
     return !arma || arma == d;
@@ -532,21 +545,72 @@ CTX_DETOUR(void, DispatchIndirect, ID3D11Buffer* args, UINT offset) {
     scope.in(); CTX_ORIG(DispatchIndirect, args, offset); scope.out();
 }
 
-// A buffer upload seen whole: keep constant-buffer contents, tell listeners.
+// A buffer upload seen whole, with the bytes readable at 'data': keep constant-buffer contents, tell listeners.
 inline void bufferWritten(ContextState* s, ID3D11DeviceContext* c, ResourceRecord* rec, void* resource, const void* data) {
     ContextCounters::add(s->counters.writes, 1);
     if (!g_recording.load(std::memory_order_relaxed)) return;
     if (rec->constantBuffer) {
-        if (!s->deferred) {
+        if (!g_keepCb.load(std::memory_order_relaxed)) {
+            if (!rec->missed.load(std::memory_order_relaxed)) rec->missed.store(true, std::memory_order_relaxed);
+        } else if (!s->deferred) {
             rec->writeShadow(data, rec->width);
+            ContextCounters::add(s->counters.cbBytes, rec->width);
         } else {
             // Recorded now, in effect when the list is executed: kept with the context until then.
             auto copy = capture::acquireCbVector(rec->width);
             memcpy(copy->data(), data, rec->width);
             s->cbUploads.emplace_back(rec, std::move(copy));
+            ContextCounters::add(s->counters.cbBytes, rec->width);
         }
     }
     const size_t size = rec->width;
+    fanOut(InterestBufferWrite, [&](Listener& l) { l.onBufferWrite(c, resource, data, size); });
+}
+
+// A write Map of a constant buffer whose contents are wanted. Reading back from the memory the driver
+// hands out is the one thing never to do (it may be write-combined). So for a DISCARD map on the immediate
+// context Arma is handed the record's shadow to write into: ordinary memory, 64-byte aligned, still
+// holding the buffer's last contents. Unmap carries it forward into the driver's memory. Every such map
+// is counted in g_substituted until that has happened, whatever state the hooks are in by then.
+// Not for deferred contexts (two may map one buffer at once) or other map types: those are read at Unmap.
+inline void beginConstantBufferMap(ContextState* s, ActiveMap& m, ResourceRecord* rec, D3D11_MAP type, D3D11_MAPPED_SUBRESOURCE* mapped) {
+    if (type != D3D11_MAP_WRITE_DISCARD || s->deferred || g_noSubstitute.load(std::memory_order_relaxed)) return;
+    uint8_t* memory = rec->beginWrite();
+    if (!memory) return;
+    m.real = mapped->pData;
+    m.data = memory;
+    m.size = rec->width;
+    mapped->pData = memory;
+    g_substituted.fetch_add(1, std::memory_order_relaxed);
+}
+
+// The one step that must never be lost: what Arma wrote goes to the driver's memory.
+inline void forwardSubstituted(const ActiveMap& m) noexcept {
+    memcpy(m.real, m.data, m.size);
+    m.rec->endWrite();
+    g_substituted.fetch_sub(1, std::memory_order_relaxed);
+}
+
+// Unmap arriving while the hooks are passive (a safety trip between Map and Unmap) or after the
+// context's bookkeeping was reset: the substituted map is still found and carried forward.
+void forwardOrphan(ID3D11DeviceContext* c, ID3D11Resource* resource, UINT subresource) noexcept {
+    ContextState* s = contexts().find(c);
+    if (!s) return;
+    for (uint32_t i = s->mapCount; i-- > 0;) {
+        ActiveMap& m = s->maps[i];
+        if (!m.real || m.resource != resource || m.subresource != subresource) continue;
+        forwardSubstituted(m);
+        m = s->maps[--s->mapCount];
+        return;
+    }
+}
+
+inline void endConstantBufferMap(ContextState* s, ID3D11DeviceContext* c, const ActiveMap& m, void* resource) {
+    forwardSubstituted(m);
+    ContextCounters::add(s->counters.writes, 1);
+    ContextCounters::add(s->counters.cbBytes, m.size);
+    const size_t size = m.size;
+    const void* data = m.data;
     fanOut(InterestBufferWrite, [&](Listener& l) { l.onBufferWrite(c, resource, data, size); });
 }
 
@@ -576,14 +640,22 @@ CTX_DETOUR(HRESULT, Map, ID3D11Resource* resource, UINT subresource, D3D11_MAP t
     if (s && SUCCEEDED(hr) && mapped) {
         if (reading) {
             fanOut(InterestReadbackSeen, [&](Listener& l) { l.onReadback(c, 1, resource, mapped, subresource); });
-        } else if (subresource == 0 && s->mapCount < 16) {
+        } else if (subresource == 0 && g_recording.load(std::memory_order_relaxed)) {
             ResourceRecord* rec = liveResource(resource);
-            // Only buffers someone will look at are remembered until Unmap.
-            if (rec && rec->kind == 0 &&
-                (rec->constantBuffer || (g_listeners.load(std::memory_order_acquire)->anyInterest & InterestBufferWrite))) {
-                ActiveMap& m = s->maps[s->mapCount++];
-                m = ActiveMap();
-                m.resource = resource; m.rec = rec; m.data = mapped->pData;
+            if (rec && rec->kind == 0) {
+                const bool listened = (g_listeners.load(std::memory_order_acquire)->anyInterest & InterestBufferWrite) != 0;
+                const bool keep = rec->constantBuffer && g_keepCb.load(std::memory_order_relaxed);
+                if ((keep || listened) && s->mapCount < 16) {
+                    // Only buffers someone will look at are remembered until Unmap.
+                    ActiveMap& m = s->maps[s->mapCount++];
+                    m = ActiveMap();
+                    m.resource = resource; m.rec = rec; m.data = mapped->pData;
+                    if (keep) beginConstantBufferMap(s, m, rec, type, mapped);
+                } else if (rec->constantBuffer) {
+                    // Not kept: counted, and what is held for this buffer is marked old.
+                    ContextCounters::add(s->counters.writes, 1);
+                    if (!rec->missed.load(std::memory_order_relaxed)) rec->missed.store(true, std::memory_order_relaxed);
+                }
             }
         }
     }
@@ -593,6 +665,7 @@ CTX_DETOUR(HRESULT, Map, ID3D11Resource* resource, UINT subresource, D3D11_MAP t
 CTX_DETOUR(void, Unmap, ID3D11Resource* resource, UINT subresource) {
     ContextState* s = enter(c);
     CallScope scope(s);
+    if (!s && g_substituted.load(std::memory_order_relaxed) > 0) forwardOrphan(c, resource, subresource);
     if (s && s->mapCount) {
         for (uint32_t i = s->mapCount; i-- > 0;) {
             ActiveMap& m = s->maps[i];
@@ -603,8 +676,9 @@ CTX_DETOUR(void, Unmap, ID3D11Resource* resource, UINT subresource) {
                 g_answeredMaps.fetch_sub(1, std::memory_order_relaxed);
                 return;
             }
-            // Copied before the original Unmap: the pointer is gone after it.
-            if (found.rec && found.data) RTG_GUARDED(bufferWritten(s, c, found.rec, resource, found.data));
+            // Before the original Unmap: the driver's pointer is gone after it.
+            if (found.real) endConstantBufferMap(s, c, found, resource);
+            else if (found.rec && found.data) RTG_GUARDED(bufferWritten(s, c, found.rec, resource, found.data));
             break;
         }
     }
@@ -623,8 +697,11 @@ CTX_DETOUR(void, UpdateSubresource, ID3D11Resource* resource, UINT subresource, 
                     rec->contentKey.store(firstFill ? (hash64(data, rec->width) | 1) : 0, std::memory_order_relaxed);
                 }
                 RTG_GUARDED(bufferWritten(s, c, rec, resource, data));
-            } else if (rec->kind == 1 && g_recording.load(std::memory_order_relaxed)) {
-                rec->contentKey.store(hashTextureLevel(rec->format, data, rowPitch, rec->width, rec->height), std::memory_order_relaxed);
+            } else if (rec->kind == 1 && g_recording.load(std::memory_order_relaxed) && rec->usage != D3D11_USAGE_DYNAMIC) {
+                // As for buffers: the first fill of a texture made empty is its content; one that is filled
+                // again changes over time and has no key (and is not hashed again on every update).
+                const bool firstFill = rec->version++ == 0 && rec->contentKey.load(std::memory_order_relaxed) == 0;
+                rec->contentKey.store(firstFill ? hashTextureLevel(rec->format, data, rowPitch, rec->width, rec->height) : 0, std::memory_order_relaxed);
             }
         }
     }
@@ -1237,6 +1314,7 @@ bool createHooks() {
             ok = false;
             continue;
         }
+        if (e.family != Family::Device) g_usageTargets.push_back(target);
         if (e.family != Family::Context || !defVt) continue;
         void* deferredTarget = defVt[e.slot];
         if (deferredTarget == target) {
@@ -1253,6 +1331,8 @@ bool createHooks() {
         if (st != MH_OK) {
             RTG_LOGE("hook", "MH_CreateHook(deferred %s) failed: %s", e.name, MH_StatusToString(st));
             ok = false;
+        } else {
+            g_usageTargets.push_back(deferredTarget);
         }
     }
     RTG_LOGI("hook", "context methods: %u use the same function for immediate and deferred contexts, %u have their own", sharedDeferred, separateDeferred);
@@ -1264,6 +1344,7 @@ bool createHooks() {
         if (!sharedWithOtherSlot(sc1Vt, slots::sc1_count, slots::sc_Present1, target)) {
             MH_STATUS st = MH_CreateHook(target, reinterpret_cast<void*>(&hk_Present1), &o_Present1[0]);
             if (st != MH_OK) RTG_LOGW("hook", "Present1 not hooked: %s", MH_StatusToString(st));
+            else g_usageTargets.push_back(target);
         }
     }
     return ok;
@@ -1298,6 +1379,8 @@ bool install() {
         if (st != MH_OK) {
             RTG_LOGE("hook", "MH_EnableHook failed: %s", MH_StatusToString(st));
             MH_DisableHook(MH_ALL_HOOKS);
+            g_creationLive.store(false, std::memory_order_release);
+            g_patched.store(false, std::memory_order_release);
             return false;
         }
     } catch (...) {
@@ -1306,6 +1389,9 @@ bool install() {
     }
     g_epoch.fetch_add(1, std::memory_order_relaxed);   // every known context reads its state again at its next call
     g_answeredMaps.store(0, std::memory_order_relaxed);
+    g_noSubstitute.store(false, std::memory_order_release);
+    g_creationLive.store(false, std::memory_order_release);   // 'live' covers creation from here
+    g_patched.store(true, std::memory_order_release);
     g_listenersPaused.store(false);
     g_installed.store(true, std::memory_order_release);
     g_live.store(safety::active(), std::memory_order_release);
@@ -1313,17 +1399,40 @@ bool install() {
     return true;
 }
 
-void uninstall() {
+namespace {
+// keepCreation: the device's Create* hooks stay in and go on recording what Arma makes (shader keys,
+// buffer and texture content keys), so the next mission knows objects made between missions.
+void removeHooks(bool keepCreation) {
     std::lock_guard<std::mutex> guard(g_installLock);
-    if (!g_installed.load(std::memory_order_acquire)) return;
+    if (!g_patched.load(std::memory_order_acquire)) return;
+    // Arma may be between a Map that was handed our memory and its Unmap. The Unmap hook must still be
+    // there to carry the bytes forward, so no new such map starts and the open ones are waited for.
+    g_noSubstitute.store(true, std::memory_order_release);
+    const ULONGLONG until = GetTickCount64() + 2000;
+    while (g_substituted.load(std::memory_order_acquire) > 0 && GetTickCount64() < until) Sleep(0);
+    if (g_substituted.load(std::memory_order_acquire) > 0)
+        RTG_LOGE("hook", "a constant buffer was still mapped with our memory after 2 s; its contents may be lost");
     g_live.store(false, std::memory_order_release);
-    MH_DisableHook(MH_ALL_HOOKS);
+    g_creationLive.store(keepCreation && safety::active(), std::memory_order_release);
+    if (g_creationLive.load(std::memory_order_acquire)) {
+        for (void* target : g_usageTargets) MH_QueueDisableHook(target);
+        MH_ApplyQueued();   // one pass with other threads suspended
+    } else {
+        MH_DisableHook(MH_ALL_HOOKS);
+        g_patched.store(false, std::memory_order_release);
+    }
     // Trampolines are kept (no MH_Uninitialize): a thread may still be inside a detour and about to call one.
     g_installed.store(false, std::memory_order_release);
     g_device.store(nullptr, std::memory_order_release);
     g_swapChain.store(nullptr, std::memory_order_release);
-    RTG_LOGI("hook", "hooks removed; Arma's D3D11 functions are as they were");
+    if (g_creationLive.load(std::memory_order_acquire)) RTG_LOGI("hook", "hooks removed, except the ones that note what Arma creates");
+    else RTG_LOGI("hook", "hooks removed; Arma's D3D11 functions are as they were");
 }
+}  // namespace
+
+void uninstall() { removeHooks(false); }
+void suspend() { removeHooks(true); }
+bool anyHookIn() { return g_patched.load(std::memory_order_acquire); }
 
 bool installed() { return g_installed.load(std::memory_order_acquire); }
 
@@ -1423,6 +1532,7 @@ std::shared_ptr<const std::vector<uint8_t>> constantBufferNow(ContextState& s, R
 
 void setCallTiming(bool on) { g_timing.store(on, std::memory_order_relaxed); }
 void setRecording(bool on) { g_recording.store(on, std::memory_order_relaxed); }
+void setKeepConstantBuffers(bool on) { g_keepCb.store(on, std::memory_order_relaxed); }
 
 void resourceDestroyed(void* resource) {
     if (!g_live.load(std::memory_order_relaxed)) return;
@@ -1430,7 +1540,10 @@ void resourceDestroyed(void* resource) {
 }
 
 // safety::trip ends up here: from the next call on, every hook is a plain jump to the original.
-void setLive(bool live) { g_live.store(live && g_installed.load(std::memory_order_acquire), std::memory_order_release); }
+void setLive(bool live) {
+    g_live.store(live && g_installed.load(std::memory_order_acquire), std::memory_order_release);
+    if (!live) g_creationLive.store(false, std::memory_order_release);
+}
 }  // namespace detail
 
 }  // namespace rtg::hook

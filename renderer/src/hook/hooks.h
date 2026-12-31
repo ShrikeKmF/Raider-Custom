@@ -12,7 +12,12 @@ struct IDXGISwapChain;
 namespace rtg::hook {
 
 bool install();       // idempotent; false if any required hook failed (then everything stays off)
-void uninstall();
+void uninstall();     // every hook out
+// Added by the hook owner. Between missions: every hook out except the device's Create* hooks, which go on
+// noting what Arma creates (they only record; nothing Arma does is changed). A safety trip takes them
+// out of use at once; uninstall() removes them.
+void suspend();
+bool anyHookIn();     // some hook is physically in Arma's functions: installed, suspended, or passive after a safety trip
 bool installed();
 
 ID3D11Device* armaDevice();         // valid after the first Present

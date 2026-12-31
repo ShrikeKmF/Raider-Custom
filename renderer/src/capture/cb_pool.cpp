@@ -4,7 +4,7 @@
 namespace rtg::capture {
 namespace {
 constexpr size_t kMaxPooled = 32768;         // vectors kept for reuse
-constexpr size_t kMaxPooledBytes = 4096;     // larger ones are rare (bone palettes); let the heap have them back
+constexpr size_t kMaxPooledBytes = 65536;    // the largest constant buffer D3D11 allows: every snapshot comes from the pool
 
 struct VectorPool {
     SpinLock lock;

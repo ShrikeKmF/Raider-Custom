@@ -99,10 +99,12 @@ _line = _line + 5;
 } forEach [
     ["STATUS", "Show the DLL's status (also written to the RPT).", {call RTG_fnc_status}],
     ["CAPTURE MODELS", "Runs the capture trial: takes the camera for a few minutes. Space stops it.", {
-        (ctrlParent (_this select 0)) closeDisplay 1;
+        // The trial says so itself in chat at probe level; the page stays open then.
+        if (RTG_fullLevel) then {(ctrlParent (_this select 0)) closeDisplay 1};
         [200] spawn RTG_fnc_assetTrial;
     }],
     ["BUILD MAP CACHE NOW", "Scans the map faster (8 ms a frame) instead of slowly in the background.", {
+        if (!RTG_fullLevel) exitWith {hint "RTG renderer: probe level, the map is not scanned (nothing draws from it yet)."};
         [8, isNil "RTG_scan"] call RTG_fnc_mapScan;
         hint "RTG renderer: scanning the map. A chat line says when it is finished.";
     }],

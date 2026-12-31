@@ -21,6 +21,10 @@
 */
 params [["_budgetMs", 1], ["_force", false]];
 if (!RTG_active) exitWith {};
+// Probe level: nothing uses the map yet, and the walk would only disturb the measurements.
+if (!RTG_fullLevel) exitWith {
+    diag_log text "[RTG renderer] no map scan at probe level";
+};
 
 private _answer = ["mapBegin", [worldName, RTG_mapVersion]] call RTG_fnc_ext;
 private _stateOnly = _answer == "cached" && !_force;
@@ -30,7 +34,8 @@ if (!_stateOnly && _answer != "scan" && !_force) exitWith {
 
 // [landGridWidth, landGridSize, terrainGridWidth, terrainGridSize, seaLevelOffset]
 getTerrainInfo params ["", "", "_cellSize", "_samples"];
-private _tile = 100;
+// Small tiles keep each nearestTerrainObjects call short in dense forest (a 35 m circle a call).
+private _tile = 50;
 
 RTG_scan = createHashMapFromArray [
     ["budget", _budgetMs / 1000],
@@ -39,6 +44,8 @@ RTG_scan = createHashMapFromArray [
     ["tile", _tile],
     ["tilesPerSide", ceil (worldSize / _tile)],
     ["tileIndex", 0],
+    ["stage", 0],                 // which of the current tile's queries comes next (fn_mapScanStep.sqf)
+    ["all", []], ["plants", []], ["rocks", []],
     ["queue", []],                // [object, class flags] still to send for the current tile
     ["queuePos", 0],
     ["batch", []],

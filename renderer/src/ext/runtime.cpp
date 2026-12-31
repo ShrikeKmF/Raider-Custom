@@ -49,6 +49,7 @@ HANDLE g_service = nullptr;              // a handle, not a std::thread: nothing
 constexpr uint32_t kDrainMs = 3000;      // how long shutdown waits for a callback that is still running
 bool g_rendererTouched = false;          // interop / renderer init was called (service thread; read after it stopped)
 bool g_trialListenerAdded = false;
+bool g_watchStarted = false;
 bool g_stoppedUntilInit = false;         // "shutdown" was called: nothing starts again before the next "init"
 std::atomic<bool> g_firstResizeDue{false};   // interop and renderer are made; their first sizing waits for a Present
 std::mutex g_resizeLock;                 // renderer start-up against a resize arriving from Arma's thread
@@ -211,6 +212,22 @@ void startRenderer() {
     }
 }
 
+// BattlEye can load after us (joining a protected server), during a mission or between two: from then on
+// we do nothing at all. This thread lives from the first start to the end of the process because the
+// creation hooks can be in between missions, when the service thread is not running.
+unsigned __stdcall battlEyeWatchMain(void*) {
+    SetThreadDescription(GetCurrentThread(), L"rtg watch");
+    hook::setThreadInternal(true);
+    for (;;) {
+        Sleep(500);
+        if (!hook::anyHookIn()) continue;
+        if (safety::battlEyePresent()) safety::trip(safety::OffReason::BattlEye, "BEClient was loaded during the session");
+        if (safety::active()) continue;
+        hook::uninstall();   // after any trip, also one between missions: nothing of ours stays in Arma's functions
+        log::flush();
+    }
+}
+
 unsigned __stdcall serviceMain(void*) {
     SetThreadDescription(GetCurrentThread(), L"rtg service");
     hook::setThreadInternal(true);
@@ -218,8 +235,6 @@ unsigned __stdcall serviceMain(void*) {
     while (!g_stopService.load(std::memory_order_acquire)) {
         WaitForSingleObject(g_serviceEvent, 500);   // also how soon BattlEye loading late is noticed
         if (g_stopService.load(std::memory_order_acquire)) break;
-        // BattlEye can load after us (joining a protected server): from then on we do nothing at all.
-        if (safety::active() && safety::battlEyePresent()) safety::trip(safety::OffReason::BattlEye, "BEClient was loaded during the session");
         if (g_tripSeen.load(std::memory_order_acquire) && !tripHandled) {
             tripHandled = true;
             // Hooks are already passive; now take our patches out of Arma's D3D11 functions as well.
@@ -319,6 +334,10 @@ bool startLocked() {
     g_tripSeen.store(false);
     g_rendererTouched = false;
     g_service = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, &serviceMain, nullptr, 0, nullptr));
+    if (!g_watchStarted) {
+        g_watchStarted = true;
+        if (const uintptr_t watch = _beginthreadex(nullptr, 0, &battlEyeWatchMain, nullptr, 0, nullptr)) CloseHandle(reinterpret_cast<HANDLE>(watch));
+    }
     g_started = true;
     return true;
 }
@@ -327,8 +346,13 @@ bool startLocked() {
 //   1. stop changing what Arma draws;  2. stop our service thread;  3. stop listener callbacks and wait
 //   until none is running;  4. take the hooks out;  5. take the listeners out;  6. free what they used.
 // After it "init" (or enabled = 1) starts everything again.
-void stopLocked() {
-    if (!g_started) return;
+// betweenMissions: the hooks that note what Arma creates stay in (hook::suspend), so shaders and buffers
+// made before the next "init" are known to it. Everything else is the same full stop.
+void stopLocked(bool betweenMissions) {
+    if (!g_started) {
+        if (!betweenMissions) hook::uninstall();   // off means off: the creation hooks go as well
+        return;
+    }
     cutover::setEnabled(false);
     assets::trialAbort();
     g_stopService.store(true);
@@ -343,7 +367,8 @@ void stopLocked() {
     if (drained) probe::stop();   // releases its queries while Arma's device is still known to the hooks
     // A staging read answered by cut-over must get its Unmap while the hooks are still in to swallow it.
     if (!hook::waitAnsweredMaps(500)) RTG_LOGW("runtime", "a readback answered by cut-over was still mapped when the hooks came out");
-    hook::uninstall();
+    if (betweenMissions && drained) hook::suspend();
+    else hook::uninstall();
     g_firstResizeDue.store(false);
     g_started = false;
     g_firstPresent.store(false);
@@ -378,7 +403,7 @@ void applySettingsLocked() {
         if (g_stoppedUntilInit) return;   // after "shutdown" only the next "init" starts anything
         if (startLocked()) applyModes();
     } else {
-        stopLocked();   // off means off: as if the mod had never started
+        stopLocked(false);   // off means off: as if the mod had never started
     }
 }
 
@@ -427,7 +452,7 @@ void shutdown() {
     std::lock_guard<std::mutex> guard(g_lock);
     if (!g_baseReady) return;
     RTG_LOGI("runtime", "shutdown");
-    stopLocked();
+    stopLocked(true);
     g_stoppedUntilInit = true;
     clearForcedSettings();
     saveSettingsFile();
@@ -479,6 +504,11 @@ void forceSettings(const std::vector<std::pair<std::string, std::string>>& pairs
     }
     if (pairs.empty()) RTG_LOGI("runtime", "forced settings cleared");
     applySettingsLocked();   // nothing is saved: settings.ini keeps the player's own values
+}
+
+std::string levelText() {
+    if (!g_baseReady || safety::allowedLevel() == safety::Level::Off) return "off";
+    return probeMode() ? "probe" : "full";
 }
 
 bool cutOverActive() {
