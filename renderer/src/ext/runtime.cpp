@@ -495,6 +495,9 @@ std::string statusJson() {
     cut.set("drawsSkipped", static_cast<unsigned long long>(cs.drawsSkipped));
     cut.set("queriesAnswered", static_cast<unsigned long long>(cs.queriesAnswered));
     cut.set("mapsAnswered", static_cast<unsigned long long>(cs.mapsAnswered));
+    cut.set("skippingNow", cutover::skippingNow());
+    cut.set("framesInjected", static_cast<unsigned long long>(cs.framesInjected));
+    cut.set("injectFailures", static_cast<unsigned long long>(cs.injectFailures));
     root.set("cutOver", std::move(cut));
     if (g_started) {
         const MapDb::Stats ms = mapDb().stats();

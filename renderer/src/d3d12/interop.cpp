@@ -11,6 +11,7 @@
 #include "capture/frame_data.h"
 #include "core/config.h"
 #include "core/log.h"
+#include "cutover/policy.h"
 #include "hook/hooks.h"
 #include "safety/safety.h"
 #include "viewmodes/view_state.h"
@@ -71,12 +72,16 @@ struct State {
 
     std::mutex lock;                         // everything below
     SharedTexture scene[2];
+    SharedTexture depth[2];                  // R32_FLOAT copies of the renderer's depth, paired with scene[]
     SharedTexture arma;
     TargetInfo info;
     int published = -1;                      // index of the scene texture holding the newest image
     uint64_t publishedFrame = 0;
     uint64_t publishedValue = 0;             // 'rendered' fence value for that image
-    bool publishedHandled = false;
+    bool publishedHandled = false;           // may replace Arma's finished image before the interface
+    bool publishedInject = false;            // may go under Arma's remaining passes at the injection point
+    bool publishedReversedZ = false;
+    uint64_t injectedFrame = 0;              // Arma frame whose targets already hold the new image
     uint64_t renderedValue = 0;              // last value signalled on 'rendered'
     uint64_t composeIssued = 0;              // last value D3D11 has queued on 'composed'
     uint64_t busyUntil[2] = {};              // 'composed' value after which D3D11 is done reading scene[i]
@@ -256,17 +261,24 @@ bool resizeLocked(uint32_t width, uint32_t height, DXGI_FORMAT format) {
         retireLocked(t.tex12, retireAt);
         t = SharedTexture();
     }
+    for (SharedTexture& t : g->depth) {
+        retireLocked(t.tex12, retireAt);
+        t = SharedTexture();
+    }
     retireLocked(g->arma.tex12, retireAt);
     g->arma = SharedTexture();
     g->published = -1;
-    g->publishedHandled = false;
+    g->publishedHandled = g->publishedInject = false;
     g->busyUntil[0] = g->busyUntil[1] = 0;
     g->info.width = g->info.height = 0;
     ++g->info.generation;
     if (!makeSharedTexture(g->scene[0], width, height, concrete, L"rtg shared scene 0") ||
         !makeSharedTexture(g->scene[1], width, height, concrete, L"rtg shared scene 1") ||
+        !makeSharedTexture(g->depth[0], width, height, DXGI_FORMAT_R32_FLOAT, L"rtg shared depth 0") ||
+        !makeSharedTexture(g->depth[1], width, height, DXGI_FORMAT_R32_FLOAT, L"rtg shared depth 1") ||
         !makeSharedTexture(g->arma, width, height, concrete, L"rtg shared arma scene")) {
         for (SharedTexture& t : g->scene) t = SharedTexture();
+        for (SharedTexture& t : g->depth) t = SharedTexture();
         g->arma = SharedTexture();
         safety::trip(safety::OffReason::D3D12Unavailable, "shared textures could not be created");
         return false;
@@ -380,8 +392,9 @@ void composeBody(ID3D11DeviceContext* ctx, uint64_t frame) {
         }
         if (match) {
             captureArma = g->armaCapture && !g->armaLocked;
+            // An image already put under Arma's remaining passes this frame must not be copied over them.
             show = settings().enabled && settings().newImage && viewHandled && g->published >= 0 && g->publishedHandled &&
-                   frame >= g->publishedFrame && frame - g->publishedFrame <= kMaxImageAgeFrames;
+                   g->injectedFrame != frame && frame >= g->publishedFrame && frame - g->publishedFrame <= kMaxImageAgeFrames;
             if (show || captureArma) composeValue = ++g->composeIssued;
             if (captureArma) armaCopy = g->arma.tex11;
             if (show) {
@@ -491,6 +504,9 @@ bool init(ID3D11Device* armaDevice) {
                 t = TimerSet();
             }
         }
+        // Off until cut-over stops some of Arma's passes; cut-over only calls it then.
+        cutover::setInjectFunction(&inject);
+        cutover::setInjectReadyFunction(&injectReady);
         g->ready = true;
         RTG_LOGI("shell", "D3D12 device ready: %s runtime, shader model %x.%x, binding tier %d, mesh shaders %s",
                  g->caps.agilitySdk ? "own Agility SDK" : "Windows", g->caps.shaderModel >> 4, g->caps.shaderModel & 0xF,
@@ -506,6 +522,8 @@ bool init(ID3D11Device* armaDevice) {
 
 void shutdown() {
     if (!g) return;
+    cutover::setInjectFunction(nullptr);
+    detail::releaseInjectObjects();
     g->ready = false;
     // Let both queues drain before anything they use is released.
     if (g->shellQueue && g->copyDone) {
@@ -610,27 +628,47 @@ bool waitRendered11(ID3D11DeviceContext* ctx, uint64_t frame) {
 }
 
 uint64_t submitSceneCopy(ID3D12Resource* srcColor, ID3D12Fence* srcDone, uint64_t srcDoneValue, uint64_t frame, bool handled) {
+    SceneSubmit s;
+    s.color = srcColor;
+    s.srcDone = srcDone;
+    s.srcDoneValue = srcDoneValue;
+    s.frame = frame;
+    s.showBeforeUi = handled;
+    return submitScene(s);
+}
+
+uint64_t submitScene(const SceneSubmit& s) {
     if (!ready()) return 0;
+    ID3D12Resource* const srcColor = s.color;
+    const uint64_t frame = s.frame;
     std::lock_guard<std::mutex> submit(g->submitMutex);
-    ComPtr<ID3D12Resource> dest;
+    ComPtr<ID3D12Resource> dest, depthDest;
     int index = -1;
     uint64_t busy = 0, generation = 0, renderedValue = 0;
+    bool withDepth = false;
     {
         std::lock_guard<std::mutex> lock(g->lock);
         collectRetiredLocked();
-        bool usable = handled && srcColor && g->scene[0].tex12;
+        bool usable = (s.showBeforeUi || s.showAtInjection) && srcColor && g->scene[0].tex12;
         if (usable) {
             const D3D12_RESOURCE_DESC s = srcColor->GetDesc();
             usable = s.Width == g->info.width && s.Height == g->info.height &&
                      formatFamily(s.Format) == formatFamily(static_cast<DXGI_FORMAT>(g->info.format));
         }
-        if (!usable) {
-            g->publishedHandled = false;   // Arma's image is shown until a complete frame arrives
+        if (usable && s.showAtInjection && s.depth && g->depth[0].tex12) {
+            const D3D12_RESOURCE_DESC d = s.depth->GetDesc();
+            // A whole-texture copy into R32_FLOAT needs the same size and the 32-bit depth family.
+            withDepth = d.Width == g->info.width && d.Height == g->info.height && d.SampleDesc.Count == 1 &&
+                        (d.Format == DXGI_FORMAT_R32_TYPELESS || d.Format == DXGI_FORMAT_D32_FLOAT);
+        }
+        if (!usable || !(s.showBeforeUi || withDepth)) {
+            g->publishedHandled = g->publishedInject = false;   // Arma's image is shown until a complete frame arrives
             return 0;
         }
         // Always write the texture D3D11 is not being pointed at.
         index = g->published == 0 ? 1 : 0;
         dest = g->scene[index].tex12;
+        if (withDepth) depthDest = g->depth[index].tex12;
         busy = g->busyUntil[index];
         generation = g->info.generation;
     }
@@ -641,7 +679,7 @@ uint64_t submitSceneCopy(ID3D12Resource* srcColor, ID3D12Fence* srcDone, uint64_
         // Earlier copies are still waiting for Arma's side (it has stopped drawing, or is far behind).
         // Give this image up rather than wait: the one on screen stays until Arma moves again.
         std::lock_guard<std::mutex> lock(g->lock);
-        g->publishedHandled = false;
+        g->publishedHandled = g->publishedInject = false;
         return 0;
     }
     g->copyAllocNext = (g->copyAllocNext + 1) % kCopyAllocators;
@@ -651,6 +689,20 @@ uint64_t submitSceneCopy(ID3D12Resource* srcColor, ID3D12Fence* srcDone, uint64_
         return 0;
     }
     g->copyList->CopyResource(dest.Get(), srcColor);
+    if (withDepth) {
+        // The renderer's queue is idle on this texture until copyDone (it waits on the value returned
+        // here), so the state change and its undo are safe on this queue.
+        D3D12_RESOURCE_BARRIER b = {};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        b.Transition.pResource = s.depth;
+        b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        b.Transition.StateBefore = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+        b.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        g->copyList->ResourceBarrier(1, &b);
+        g->copyList->CopyResource(depthDest.Get(), s.depth);
+        std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
+        g->copyList->ResourceBarrier(1, &b);
+    }
     if (failed(g->copyList->Close(), "copy list Close")) {
         safety::trip(safety::OffReason::D3D12Unavailable, "scene copy could not be recorded");
         return 0;
@@ -660,7 +712,7 @@ uint64_t submitSceneCopy(ID3D12Resource* srcColor, ID3D12Fence* srcDone, uint64_
         std::lock_guard<std::mutex> lock(g->lock);
         renderedValue = g->renderedValue = (frame > g->renderedValue) ? frame : g->renderedValue + 1;
     }
-    if (srcDone) g->shellQueue->Wait(srcDone, srcDoneValue);
+    if (s.srcDone) g->shellQueue->Wait(s.srcDone, s.srcDoneValue);
     if (busy) g->shellQueue->Wait(g->composed12.Get(), busy);
     ID3D12CommandList* lists[] = {g->copyList.Get()};
     g->shellQueue->ExecuteCommandLists(1, lists);
@@ -671,11 +723,14 @@ uint64_t submitSceneCopy(ID3D12Resource* srcColor, ID3D12Fence* srcDone, uint64_
     {
         std::lock_guard<std::mutex> lock(g->lock);
         retireLocked(dest, doneValue);   // keeps the texture alive across a resize during the copy
+        retireLocked(depthDest, doneValue);
         if (generation == g->info.generation) {
             g->published = index;
             g->publishedFrame = frame;
             g->publishedValue = renderedValue;
-            g->publishedHandled = true;
+            g->publishedHandled = s.showBeforeUi;
+            g->publishedInject = withDepth;
+            g->publishedReversedZ = s.reversedZ;
         }
     }
     return doneValue;
@@ -698,6 +753,27 @@ void composeBeforeUi(ID3D11DeviceContext* ctx, uint64_t frame) {
     ++g->stats.samples;
 }
 
+bool injectReady(uint64_t recordingFrame) {
+    if (!ready() || !safety::active()) return false;
+    std::lock_guard<std::mutex> lock(g->lock);
+    return detail::injectReadyLocked(recordingFrame);
+}
+
+bool inject(ID3D11DeviceContext* immediate, uint64_t recordingFrame, PassKind next) {
+    if (!ready() || !immediate || !safety::active()) return false;
+    const bool wasInside = t_insideShell;
+    t_insideShell = true;
+    bool drawn = false;
+    try {
+        hook::Bypass bypass;   // our own D3D11 calls must not be recorded as Arma's
+        drawn = detail::injectBody(immediate, recordingFrame, next);
+    } catch (...) {
+        safety::trip(safety::OffReason::D3D12Unavailable, "putting the new image under Arma's remaining passes failed");
+    }
+    t_insideShell = wasInside;
+    return drawn;
+}
+
 // Written on Arma's render thread, read from others for display only; a torn read costs nothing.
 ShellStats shellStats() { return g ? g->stats : ShellStats(); }
 void resetShellStats() {
@@ -706,6 +782,54 @@ void resetShellStats() {
 bool insideShellCall() { return t_insideShell; }
 
 namespace detail {
+ID3D11Device* device11() { return g->dev11.Get(); }
+
+// Asked by cut-over at the start of a frame, before any of Arma's draws are skipped: is there an image
+// with depth recent enough to inject? Same tests as beginInject, without reserving anything.
+bool injectReadyLocked(uint64_t frame) {
+    if (g->published < 0 || !g->publishedInject || !g->depth[g->published].tex11) return false;
+    return frame >= g->publishedFrame && frame - g->publishedFrame <= kMaxImageAgeFrames;
+}
+
+bool beginInject(uint64_t frame, InjectSource& out, const char*& whyNot) {
+    std::lock_guard<std::mutex> lock(g->lock);
+    collectRetiredLocked();
+    if (g->published < 0 || !g->publishedInject || !g->depth[g->published].tex11) {
+        whyNot = "the renderer has no complete image with depth for this frame";
+        return false;
+    }
+    if (frame < g->publishedFrame || frame - g->publishedFrame > kMaxImageAgeFrames) {
+        whyNot = "the renderer's newest image is too old";
+        return false;
+    }
+    out.color = g->scene[g->published].tex11;
+    out.depth = g->depth[g->published].tex11;
+    out.width = g->info.width;
+    out.height = g->info.height;
+    out.colorFormat = g->info.format;
+    out.reversedZ = g->publishedReversedZ;
+    out.waitValue = g->publishedValue;
+    // Registered under the lock: the copy queue will not overwrite either texture until 'composed'
+    // reaches this value, so endInject must be called whatever happens next.
+    out.composeValue = ++g->composeIssued;
+    g->busyUntil[g->published] = out.composeValue;
+    return true;
+}
+
+void waitForImage(ID3D11DeviceContext4* ctx, const InjectSource& source) {
+    ctx->Wait(g->rendered11.Get(), source.waitValue);   // GPU-side wait; returns at once on the CPU
+}
+
+void endInject(ID3D11DeviceContext4* ctx, const InjectSource& source, uint64_t frame, bool drew) {
+    ctx->Signal(g->composed11.Get(), source.composeValue);
+    if (!drew) return;
+    ++g->stats.injected;
+    std::lock_guard<std::mutex> lock(g->lock);
+    g->injectedFrame = frame;
+}
+
+void countInjectRefused() { ++g->stats.injectRefused; }
+
 
 ID3D12CommandQueue* shellQueue() { return g ? g->shellQueue.Get() : nullptr; }
 std::mutex& shellSubmitMutex() { return g->submitMutex; }

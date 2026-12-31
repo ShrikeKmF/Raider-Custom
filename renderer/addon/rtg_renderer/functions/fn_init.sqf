@@ -86,8 +86,8 @@ for "_ix" from 1 to 8 do {
 if (_encryptedHit != "") exitWith {
     RTG_mapEncrypted = true;
     RTG_active = false;
-    ["set", ["enabled", "0"]] call RTG_fnc_ext;
-    systemChat "RTG renderer is off: this map uses encrypted DLC content, which is never captured.";
+    ["mapOff", [_encryptedHit]] call RTG_fnc_ext;
+    systemChat "RTG renderer is off until you restart the game: this map uses encrypted DLC content, which is never captured.";
     diag_log text format ["[RTG renderer] encrypted map content found (%1); staying off", _encryptedHit];
 };
 

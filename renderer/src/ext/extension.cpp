@@ -137,6 +137,11 @@ std::string dispatch(const std::string& command, const Args& a, int& code) {
     if (command == "set") return commandSet(a);
     if (command == "version") return kVersion;
     if (command == "shutdown") { runtime::shutdown(); return "ok"; }
+    // Encrypted map content: off for the rest of this game session, never saved to settings.ini.
+    if (command == "mapOff") {
+        safety::trip(safety::OffReason::UnknownMap, ("encrypted map content: " + a.text(0)).c_str());
+        return "ok";
+    }
     if (needsRuntime(command)) {
         if (!safety::active() || !hook::installed()) return {};   // off: every per-frame and map command is a no-op
         if (command == "frame") return commandFrame(a);

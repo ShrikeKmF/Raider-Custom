@@ -35,24 +35,78 @@ bool neverBlocked(PassKind k) {
     return k == PassKind::Unknown || k == PassKind::Ui || k == PassKind::ReadbackOnly || static_cast<int>(k) >= kKinds;
 }
 
-std::atomic<InjectFn> g_inject{nullptr};
+constexpr uint32_t kWarmUpFrames = 3;       // injected frames in a row before any draw is skipped
+constexpr uint32_t kCoolDownFrames = 300;   // after a failure
+constexpr uint32_t kUnblockFailures = 3;
+constexpr uint32_t kTripFailures = 8;
 
-void injectNow(ID3D11DeviceContext* ctx, uint64_t frame, PassKind next) {
-    if (InjectFn fn = g_inject.load(std::memory_order_acquire)) fn(ctx, frame, next);
+std::atomic<InjectFn> g_inject{nullptr};
+std::atomic<InjectReadyFn> g_ready{nullptr};
+std::atomic<bool> g_armed{false};              // enabled, a pass kind is blocked, an inject function is set
+std::atomic<bool> g_frameInjected{false};      // the inject function returned true in the frame being recorded
+std::atomic<bool> g_frameSkipped{false};       // a draw was skipped in the frame being recorded
+std::atomic<uint64_t> g_framesInjected{0}, g_failures{0};
+// Present thread only:
+uint32_t g_goodStreak = 0, g_coolDown = 0;
+
+bool injectNow(ID3D11DeviceContext* ctx, uint64_t frame, PassKind next) {
+    InjectFn fn = g_inject.load(std::memory_order_acquire);
+    if (!fn || !fn(ctx, frame, next)) return false;
+    g_frameInjected.store(true, std::memory_order_relaxed);
+    return true;
 }
 
 void refreshSkipping() {
     bool any = false;
     for (const auto& b : g_blocked) any = any || b.load(std::memory_order_relaxed);
-    const bool skipping = any && g_enabled.load(std::memory_order_relaxed);
-    detail::g_skipping.store(skipping, std::memory_order_release);
+    const bool armed = any && g_enabled.load(std::memory_order_relaxed) && g_inject.load(std::memory_order_acquire) != nullptr;
+    g_armed.store(armed, std::memory_order_release);
+    if (!armed) detail::g_skipping.store(false, std::memory_order_release);   // switching on waits for frameBegin
     // The 3D pass kinds Arma still draws itself: the first of them each frame is where the new image goes in.
     uint32_t remaining = 0;
     for (PassKind k : {PassKind::Opaque, PassKind::Terrain, PassKind::Vegetation, PassKind::Water, PassKind::Sky, PassKind::Clouds,
                        PassKind::Transparent, PassKind::Particles})
         if (!g_blocked[static_cast<int>(k)].load(std::memory_order_relaxed)) remaining |= 1u << static_cast<int>(k);
-    const bool inject = skipping && g_inject.load(std::memory_order_acquire) != nullptr;
-    capture::setBeforePassCallback(inject ? &injectNow : nullptr, remaining);
+    capture::setBeforePassCallback(armed ? &injectNow : nullptr, remaining);
+}
+
+// At Present: judge the frame that just ended, then decide for the one starting, before any of its draws.
+void frameBegin(uint64_t frame) {
+    const bool injected = g_frameInjected.exchange(false, std::memory_order_relaxed);
+    const bool skipped = g_frameSkipped.exchange(false, std::memory_order_relaxed);
+    if (!g_armed.load(std::memory_order_acquire)) {
+        g_goodStreak = 0;
+        return;
+    }
+    if (injected) {
+        g_framesInjected.fetch_add(1, std::memory_order_relaxed);
+        ++g_goodStreak;
+    } else {
+        g_goodStreak = 0;
+        if (skipped) {
+            // Arma's draws were dropped and nothing took their place: one frame with missing geometry. Stand down.
+            const uint64_t failures = g_failures.fetch_add(1, std::memory_order_relaxed) + 1;
+            g_coolDown = kCoolDownFrames;
+            detail::g_skipping.store(false, std::memory_order_release);
+            RTG_LOGW("cutover", "frame %llu: draws were skipped but the new image was not injected (failure %llu); Arma draws everything again",
+                     static_cast<unsigned long long>(frame - 1), static_cast<unsigned long long>(failures));
+            if (failures >= kTripFailures) {
+                safety::trip(safety::OffReason::Crashed, "cut-over injection kept failing");
+                return;
+            }
+            if (failures == kUnblockFailures) {
+                for (auto& b : g_blocked) b.store(false, std::memory_order_relaxed);
+                refreshSkipping();
+                RTG_LOGW("cutover", "injection failed %u times: every pass is unblocked until the renderer blocks again", kUnblockFailures);
+                return;
+            }
+        }
+    }
+    if (g_coolDown) --g_coolDown;
+    bool skip = g_goodStreak >= kWarmUpFrames && g_coolDown == 0;
+    if (skip)
+        if (InjectReadyFn ready = g_ready.load(std::memory_order_acquire)) skip = ready(frame);
+    detail::g_skipping.store(skip, std::memory_order_release);
 }
 
 struct StagingCopy {
@@ -163,7 +217,10 @@ bool shouldSkip(const DrawRecord&, PassKind pass) {
 }
 
 void installReadbackAnswers() {
-    std::call_once(g_answersOnce, [] { hook::addListener(&g_answers); });
+    std::call_once(g_answersOnce, [] {
+        hook::addListener(&g_answers);
+        capture::setFrameBeginCallback(&frameBegin);
+    });
 }
 
 void setEnabled(bool on) {
@@ -186,12 +243,17 @@ void setInjectFunction(InjectFn fn) {
     refreshSkipping();
 }
 
+void setInjectReadyFunction(InjectReadyFn fn) { g_ready.store(fn, std::memory_order_release); }
+bool skippingNow() { return detail::enabled(); }
+
 Stats stats() {
     Stats s;
     s.drawsSkipped = g_skipped.load(std::memory_order_relaxed);
     s.queriesAnswered = g_queriesAnswered.load(std::memory_order_relaxed);
     s.mapsAnswered = g_mapsAnswered.load(std::memory_order_relaxed);
     s.stagingLearned = g_stagingLearned.load(std::memory_order_relaxed);
+    s.framesInjected = g_framesInjected.load(std::memory_order_relaxed);
+    s.injectFailures = g_failures.load(std::memory_order_relaxed);
     return s;
 }
 
@@ -207,6 +269,7 @@ bool skipDraw(hook::ContextState& s, const DrawRecord& d, PassKind role) {
     }
     // Counted without a lock prefix: only an approximate total is needed, and this is the draw path.
     g_skipped.store(g_skipped.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+    if (!g_frameSkipped.load(std::memory_order_relaxed)) g_frameSkipped.store(true, std::memory_order_relaxed);
     return true;
 }
 }  // namespace detail

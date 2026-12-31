@@ -30,14 +30,28 @@ using LuminanceProvider = bool (*)(float* luminanceOut);
 void setLuminanceProvider(LuminanceProvider fn);
 
 // Injection point. With some pass kinds blocked and others still drawn by Arma (sky, water, particles...),
-// the new image has to be under Arma's remaining 3D passes, not only under the interface. The function set
-// here is called on the immediate context, once per frame, just before the first draw of a pass kind that
-// is a 3D kind and NOT blocked; it should copy the renderer's colour and depth into the targets bound on
-// ctx at that moment. frame is the number of the frame being recorded (the newest snapshot is frame - 1).
-// Only called while cut-over is on and at least one kind is blocked. Null = no injection.
-using InjectFn = void (*)(ID3D11DeviceContext* immediate, uint64_t recordingFrame, PassKind nextArmaPass);
+// the new image has to go under Arma's remaining 3D passes, not only under the interface. The function set
+// here is called on the immediate context just before the first main-view draw of a 3D pass kind that is
+// NOT blocked; it copies the renderer's colour and depth into the targets bound on ctx and returns true,
+// or returns false when it left the targets alone (wrong target, no fresh image); it is then asked again
+// at the next pass that qualifies. recordingFrame: the frame being recorded (the newest snapshot is one less).
+//
+// Arma's draws are only skipped while injection is proven to work, so a refusal cannot leave holes:
+//  - injection is attempted every frame while cut-over is on and something is blocked, skipping or not
+//    (the injected image is complete for the blocked kinds, so drawing it over Arma's own is harmless);
+//  - skipping starts after kWarmUpFrames injected frames in a row, and, if a ready function is set, only
+//    in frames it says yes to (asked once, when the frame starts, before any draw);
+//  - a frame that ends with draws skipped and nothing injected stops skipping at once and counts as a
+//    failure: skipping resumes after a cool-down and a new warm-up; the third failure unblocks every pass
+//    (the renderer must block again); kTripFailures failures trip safety for the session.
+// With no inject function nothing is ever skipped.
+using InjectFn = bool (*)(ID3D11DeviceContext* immediate, uint64_t recordingFrame, PassKind nextArmaPass);
 void setInjectFunction(InjectFn fn);
+// Optional: "is an image ready to be injected in this frame?" Asked at Present, on Arma's render thread.
+using InjectReadyFn = bool (*)(uint64_t recordingFrame);
+void setInjectReadyFunction(InjectReadyFn fn);
+bool skippingNow();   // Arma's blocked draws are being skipped in the frame being recorded
 
-struct Stats { uint64_t drawsSkipped = 0, queriesAnswered = 0, mapsAnswered = 0, stagingLearned = 0; };
+struct Stats { uint64_t drawsSkipped = 0, queriesAnswered = 0, mapsAnswered = 0, stagingLearned = 0, framesInjected = 0, injectFailures = 0; };
 Stats stats();
 }  // namespace rtg::cutover

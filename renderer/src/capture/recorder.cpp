@@ -31,6 +31,9 @@ struct Sink {
     uint32_t afterLastFullScreen = kNone;   // first ordinary back-buffer draw after the last full-screen one
     uint32_t firstUiRole = kNone;    // first draw whose shaders the table calls "ui"
     uint32_t cameraDraw = kNone;     // first recorded draw whose VS has camera fields in the table
+    // Deferred segments: pass kinds drawn into a main-view-sized target, and the targets of the first such draw.
+    uint32_t mainViewKinds = 0;
+    uint64_t mainViewColor = 0, mainViewDepth = 0;
 
     void resetCounts() {
         drawCount = recorded = 0;
@@ -39,6 +42,8 @@ struct Sink {
         toBackBuffer = fullScreen = depthOnly = unknownShader = skipped = 0;
         bbFullScreen = 0;
         firstBbDraw = afterLastFullScreen = firstUiRole = cameraDraw = kNone;
+        mainViewKinds = 0;
+        mainViewColor = mainViewDepth = 0;
     }
 };
 
@@ -72,6 +77,8 @@ std::atomic<BeforeUiFn> g_beforeUi{nullptr};
 std::atomic<PublishedFn> g_published{nullptr};
 std::atomic<BeforePassFn> g_beforePass{nullptr};
 std::atomic<uint32_t> g_beforePassMask{0};
+std::atomic<FrameBeginFn> g_frameBegin{nullptr};
+std::atomic<uint32_t> g_backWidth{0}, g_backHeight{0};   // back buffer size of the frame being recorded
 std::atomic<uint64_t> g_frameNumber{1};
 
 // Everything below is touched only by the thread driving the immediate context (draws, Execute, Present).
@@ -81,7 +88,8 @@ struct FrameState {
     ID3D11DeviceContext* immediate = nullptr;
     uint32_t drawsDeferred = 0, commandLists = 0, unrecorded = 0;
     bool composed = false;
-    bool passCallDone = false;       // the before-pass callback ran this frame
+    bool passCallDone = false;       // the before-pass callback did its work this frame
+    uint64_t passCallTried = 0;      // pass and role of the last attempt that was turned down
     bool timed = false;
     // Learned from earlier frames: how many full-screen draws reach the back buffer before the interface.
     uint32_t expectedFullScreen = 0;
@@ -181,10 +189,17 @@ void composeNow(ID3D11DeviceContext* immediate) {
     if (BeforeUiFn fn = g_beforeUi.load(std::memory_order_acquire)) fn(immediate, g_frameNumber.load(std::memory_order_relaxed));
 }
 
-void beforePassNow(ID3D11DeviceContext* immediate, uint8_t role) {
-    g_frame.passCallDone = true;
-    if (BeforePassFn fn = g_beforePass.load(std::memory_order_acquire))
-        fn(immediate, g_frameNumber.load(std::memory_order_relaxed), static_cast<PassKind>(role));
+inline bool isMainView(const hook::BoundState& b) {
+    return b.colorTargets[0] && b.targetWidth && b.targetWidth == g_backWidth.load(std::memory_order_relaxed) &&
+           b.targetHeight == g_backHeight.load(std::memory_order_relaxed);
+}
+
+// 'attempt' names the pass and role: a refused attempt is not repeated for every draw of that pass.
+void beforePassNow(ID3D11DeviceContext* immediate, uint8_t role, uint64_t attempt) {
+    if (g_frame.passCallTried == attempt) return;
+    g_frame.passCallTried = attempt;
+    BeforePassFn fn = g_beforePass.load(std::memory_order_acquire);
+    if (fn && fn(immediate, g_frameNumber.load(std::memory_order_relaxed), static_cast<PassKind>(role))) g_frame.passCallDone = true;
 }
 
 // The structural guess is trusted once the count of full-screen back-buffer draws has repeated.
@@ -226,7 +241,17 @@ public:
         if ((b.shaderObject[0] && !vs) || (b.shaderObject[1] && !ps)) ++sink->unknownShader;
         if (!b.colorTargets[0] && b.depthTarget) ++sink->depthOnly;
 
-        if (!s->deferred && !g_frame.passCallDone && ((g_beforePassMask.load(std::memory_order_relaxed) >> role) & 1u)) beforePassNow(ctx, role);
+        if (((g_beforePassMask.load(std::memory_order_relaxed) >> role) & 1u) && isMainView(b)) {
+            if (s->deferred) {
+                if (!sink->mainViewKinds) {
+                    sink->mainViewColor = b.colorTargets[0];
+                    sink->mainViewDepth = b.depthTarget;
+                }
+                sink->mainViewKinds |= 1u << role;
+            } else if (!g_frame.passCallDone) {
+                beforePassNow(ctx, role, (static_cast<uint64_t>(sink->passes->size()) << 8) | role);
+            }
+        }
 
         const bool fullScreen = isFullScreen(b);
         if (fullScreen) ++sink->fullScreen;
@@ -326,10 +351,14 @@ public:
         } else if (frame.draws && g_counting.load(std::memory_order_relaxed) && part.drawCount) {
             g_frame.immediate = ctx;
             const uint32_t base = frame.drawCount;
-            if (!g_frame.passCallDone) {
-                const uint32_t mask = g_beforePassMask.load(std::memory_order_relaxed);
-                for (uint8_t k = 1; mask && k < kPassKinds; ++k)
-                    if (((mask >> k) & 1u) && part.byKind[k]) { beforePassNow(ctx, k); break; }
+            if (!g_frame.passCallDone && (part.mainViewKinds & g_beforePassMask.load(std::memory_order_relaxed))) {
+                // The callee works on the targets bound on the immediate context; a list binds its own, so this
+                // only fits when the immediate context already has the same ones.
+                const hook::ContextState* imm = hook::detail::currentContext();
+                if (imm && !imm->deferred && imm->bound.colorTargets[0] == part.mainViewColor && imm->bound.depthTarget == part.mainViewDepth) {
+                    const uint8_t first = static_cast<uint8_t>(std::countr_zero(part.mainViewKinds & g_beforePassMask.load(std::memory_order_relaxed)));
+                    beforePassNow(ctx, first, (static_cast<uint64_t>(frame.passes->size()) << 8) | first | (1ull << 63));
+                }
             }
             if (!g_frame.composed) {
                 // The list runs as one piece, so the image goes in before the whole list if the interface starts inside it.
@@ -521,8 +550,10 @@ private:
         g_frame.timed = sampled;
         g_frame.composed = false;
         g_frame.passCallDone = false;
+        g_frame.passCallTried = 0;
         g_frame.drawsDeferred = g_frame.commandLists = g_frame.unrecorded = 0;
         g_frame.sink.resetCounts();
+        if (FrameBeginFn fn = g_frameBegin.load(std::memory_order_acquire)) fn(number);
         if (m == Mode::Off) return;
 
         FrameSnapshot& f = frameExchange().beginWrite();
@@ -534,6 +565,8 @@ private:
         if (const hook::ResourceRecord* back = backBuffer()) {
             f.backbufferWidth = back->width;
             f.backbufferHeight = back->height;
+            g_backWidth.store(back->width, std::memory_order_relaxed);
+            g_backHeight.store(back->height, std::memory_order_relaxed);
         }
     }
 
@@ -588,6 +621,7 @@ void setScriptState(const ScriptFrameState& s) {
 void setUiRolesKnown(bool known) { g_uiRolesKnown.store(known, std::memory_order_relaxed); }
 void setBeforeUiCallback(BeforeUiFn fn) { g_beforeUi.store(fn, std::memory_order_release); }
 void setPublishedCallback(PublishedFn fn) { g_published.store(fn, std::memory_order_release); }
+void setFrameBeginCallback(FrameBeginFn fn) { g_frameBegin.store(fn, std::memory_order_release); }
 void setBeforePassCallback(BeforePassFn fn, uint32_t kindMask) {
     g_beforePass.store(fn, std::memory_order_release);
     g_beforePassMask.store(fn ? (kindMask & ~1u) : 0u, std::memory_order_release);   // bit 0 is Unknown: never a trigger

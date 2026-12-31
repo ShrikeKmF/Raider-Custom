@@ -21,7 +21,7 @@ struct Chunk {
     uint32_t begin = 0;
     std::vector<MovingItem> items;
     std::vector<Mat34> bones;
-    uint32_t worldDraws = 0, taken = 0, covered = 0, loading = 0, notUnderstood = 0, kept = 0;
+    uint32_t worldDraws = 0, taken = 0, covered = 0, loading = 0, notUnderstood = 0, kept = 0, onTop = 0;
 };
 
 bool mainViewPass(PassKind k) {
@@ -29,22 +29,31 @@ bool mainViewPass(PassKind k) {
            k != PassKind::ReadbackOnly;
 }
 
-void decodeDraw(const FrameSnapshot& frame, const DrawRecord& d, Scene& scene, const SpaceInfo& space, Chunk& out) {
+void decodeDraw(const FrameSnapshot& frame, const DrawRecord& d, Scene& scene, const SpaceInfo& space, const InjectPlan& plan,
+                Chunk& out) {
     if (d.index >= frame.uiFirstDraw) return;
     const PassKind passKind = d.passIndex < frame.passes.size() ? frame.passes[d.passIndex].kind : PassKind::Unknown;
     if (!mainViewPass(passKind)) return;
     const ShaderTable& table = shaderTable();
     const PassKind role = table.roleOf(d.shaders);
+    // After the injection point Arma draws on top of the new image: its remaining pass kinds, and
+    // draws nobody has named (those are never stopped). Such a draw is Arma's, not a gap in ours.
+    const bool afterInjection = plan.active && d.index >= plan.firstDraw;
+    const bool armaOnTop = afterInjection && (role == PassKind::Unknown || ((plan.remainingMask >> static_cast<uint32_t>(role)) & 1u));
     switch (role) {
         case PassKind::Opaque: case PassKind::Terrain: case PassKind::Vegetation:
         case PassKind::Transparent: case PassKind::Particles:
+            // Drawing it as well would blend effects twice.
+            if (armaOnTop) { ++out.onTop; return; }
             break;
         case PassKind::Water: case PassKind::Sky: case PassKind::Clouds:
-            ++out.kept;   // package 9: these stay Arma's until the table and the renderer cover them
+            // Package 9: these stay Arma's until the table and the renderer cover them.
+            armaOnTop ? ++out.onTop : ++out.kept;
             return;
         case PassKind::Unknown:
             // A draw into the scene that nobody has named yet is part of Arma's image all the same.
-            if (passKind == PassKind::Unknown || passKind == PassKind::Opaque || passKind == PassKind::Transparent) ++out.kept;
+            if (passKind == PassKind::Unknown || passKind == PassKind::Opaque || passKind == PassKind::Transparent)
+                armaOnTop ? ++out.onTop : ++out.kept;
             return;
         default:
             return;   // shadow maps, depth pre-pass, post-processing: not part of what we draw
@@ -154,10 +163,26 @@ void MovingFrame::clear() {
     items.clear();
     bones.clear();
     prevBones.clear();
-    worldDraws = taken = coveredByStatic = loading = notUnderstood = keptByArma = 0;
+    worldDraws = taken = coveredByStatic = loading = notUnderstood = keptByArma = drawnOnTopByArma = 0;
 }
 
-void buildMovingFrame(const FrameSnapshot& frame, Scene& scene, const SpaceInfo& space, MovingFrame& out) {
+InjectPlan makeInjectPlan(const FrameSnapshot& frame, uint32_t remainingMask) {
+    InjectPlan plan;
+    plan.active = true;
+    plan.remainingMask = remainingMask & ~1u;   // Unknown is never a trigger
+    if (plan.remainingMask == 0) return plan;
+    const ShaderTable& table = shaderTable();
+    for (const DrawRecord& d : frame.draws) {
+        if (d.index >= frame.uiFirstDraw) break;
+        if ((plan.remainingMask >> static_cast<uint32_t>(table.roleOf(d.shaders))) & 1u) {
+            plan.firstDraw = d.index;
+            break;
+        }
+    }
+    return plan;
+}
+
+void buildMovingFrame(const FrameSnapshot& frame, Scene& scene, const SpaceInfo& space, MovingFrame& out, const InjectPlan& plan) {
     out.clear();
     const uint32_t count = static_cast<uint32_t>(frame.draws.size());
     if (count == 0) return;
@@ -167,7 +192,7 @@ void buildMovingFrame(const FrameSnapshot& frame, Scene& scene, const SpaceInfo&
         ScopedThreadTime timed;
         Chunk c;
         c.begin = begin;
-        for (uint32_t i = begin; i < end; ++i) decodeDraw(frame, frame.draws[i], scene, space, c);
+        for (uint32_t i = begin; i < end; ++i) decodeDraw(frame, frame.draws[i], scene, space, plan, c);
         std::lock_guard<std::mutex> lock(chunkMutex);
         chunks.push_back(std::move(c));
     });
@@ -186,6 +211,7 @@ void buildMovingFrame(const FrameSnapshot& frame, Scene& scene, const SpaceInfo&
         out.loading += c.loading;
         out.notUnderstood += c.notUnderstood;
         out.keptByArma += c.kept;
+        out.drawnOnTopByArma += c.onTop;
     }
 }
 

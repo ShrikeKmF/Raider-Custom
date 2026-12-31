@@ -134,6 +134,37 @@ At level 1 these stay Arma's. The rule: smoke, grass, fog and darkness hide as m
    `"confirmed": true` in the table and the pixel shader's material is `particle_alpha`,
    `particle_additive` or `decal`. Anything else stays Arma's.
 
+## Injection: Arma's sky, water and effects on top of the new world (with package 11)
+
+Off by default. It only runs when the cut-over setting is on, cut-over is enabled, and at least one
+pass kind is stopped while another 3D kind is still Arma's. The new colour and depth are then drawn
+into Arma's own targets just before Arma's first remaining 3D draw, and Arma draws the rest on top.
+
+Nothing here has run on a GPU yet. These are the things to check, in this order:
+
+1. **It stays off.** Cut-over off: the log has no `inject` lines; behaviour is as in Gate 3.
+2. **First injection.** Stop one covered kind (for example opaque) on a daylight view with sky.
+   The log prints one `inject` line with Arma's target size, formats and sample count. Write that
+   line down: it is the probe data this step was missing. If it prints a refusal instead, the
+   reason is in plain words and Arma's targets were not touched.
+3. **Depth.** Stand behind a wall with smoke or water beyond it. Pass: Arma's smoke and water are
+   hidden by our wall exactly where the wall is, and visible beside it. If Arma's effects show
+   through everything or are hidden everywhere, Arma's depth at that point does not use the
+   projection the camera finder recovered (range or direction): report it, do not use injection.
+4. **Brightness.** Compare with the original using the Gate 3 image difference. If Arma's target is
+   a floating-point format, our image is converted to linear light but Arma's exposure and tone
+   curve are not undone, so a brightness difference is expected until the probe has measured them.
+5. **Anti-aliasing.** With Arma's AA on, the target has several samples; every sample of a pixel
+   gets the same colour and depth, so our edges are not smoothed there. Pass: no crash, no holes.
+6. **3D resolution.** Set Arma's sampling to 50 % and 150 %. Pass: the image still lines up.
+7. **State.** After a minute with injection on, Arma's remaining passes look as they do without
+   it (no missing textures, no wrong blending): everything the draw changes is put back.
+
+Known limits: the image is one frame old (as with composing); the recorder calls the injection once
+per frame, so if Arma's first remaining 3D draw is for another view (picture-in-picture, a
+reflection) the call is refused and that frame has no injection; a frame is refused if any draw
+the renderer does not cover comes before the injection point.
+
 ## What the renderer reads from shader_table.json
 
 | Where | Name | Meaning |
@@ -151,10 +182,6 @@ At level 1 these stay Arma's. The rule: smoke, grass, fog and darkness hide as m
 
 ## What is not done yet
 
-- **Showing Arma's sky, water and effects over the new world.** The compose step replaces the whole
-  3D image just before the interface, so anything Arma still draws itself would be lost. That is why
-  a frame with such draws is not shown. To mix them, the new colour and depth must be put into Arma's
-  own targets before Arma draws those passes (a step for the hook, with package 11).
 - Terrain from the height grid, mesh shaders, shadows, and eviction of geometry or textures from
   video memory are not in this build. Terrain is drawn only if Arma's terrain draws are cacheable.
 - Map objects from encrypted (EBO) addons are never cached, so they cannot be drawn by the new

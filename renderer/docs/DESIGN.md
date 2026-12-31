@@ -71,6 +71,7 @@ before the UI gives the same result with less risk. Taking over presenting stays
 | `assetNext` | | model path for the capture trial, or `` |
 | `assetBegin` / `assetEnd` | model path | `` |
 | `set` / `get` | key, value | value |
+| `mapOff` | model path that was found encrypted | `ok`; off until the game restarts |
 
 The DLL reports back through `ExtensionCallback` (name `rtg_renderer`) for state changes.
 

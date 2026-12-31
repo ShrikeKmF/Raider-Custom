@@ -41,11 +41,23 @@ struct MovingFrame {
     uint32_t loading = 0;                // understood, data still on its way to the GPU
     uint32_t notUnderstood = 0;          // table or cache does not explain them: Arma keeps them
     uint32_t keptByArma = 0;             // sky, water, clouds and effects Arma keeps (package 9)
+    uint32_t drawnOnTopByArma = 0;       // Arma draws them itself after the injection point (cut-over)
     void clear();
 };
 
+// Cut-over with some pass kinds stopped and others still Arma's: the new image goes into Arma's own
+// targets before Arma's first remaining 3D draw, and everything Arma draws from there on lands on top.
+struct InjectPlan {
+    bool active = false;
+    uint32_t remainingMask = 0;          // bit n = PassKind n is a 3D kind Arma still draws
+    uint32_t firstDraw = UINT32_MAX;     // index of the first draw whose shader role is in remainingMask
+};
+// Finds the injection point in a recorded frame the way the recorder finds it live: by shader role.
+InjectPlan makeInjectPlan(const FrameSnapshot& frame, uint32_t remainingMask);
+
 // Builds the frame's moving instances on all cores.
-void buildMovingFrame(const FrameSnapshot& frame, Scene& scene, const SpaceInfo& space, MovingFrame& out);
+void buildMovingFrame(const FrameSnapshot& frame, Scene& scene, const SpaceInfo& space, MovingFrame& out,
+                      const InjectPlan& plan = InjectPlan());
 
 // Frame-to-frame identity for motion vectors: an item is matched with last frame's item of the same
 // mesh and pixel shader that is nearest to where that one was heading. Without this, two identical

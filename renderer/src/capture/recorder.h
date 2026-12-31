@@ -29,12 +29,17 @@ void setUiRolesKnown(bool known);
 // the frame had no interface draw), with hooks bypassed. This is where the new image is composed in.
 using BeforeUiFn = void (*)(ID3D11DeviceContext* immediate, uint64_t frameNumber);
 void setBeforeUiCallback(BeforeUiFn fn);
-// Called on the immediate context's thread once per frame, before the first draw whose shaders have a
-// role in kindMask (bit n = PassKind n) runs, with hooks bypassed; a command list is executed as one piece,
-// so for a list the call comes before the whole list. Cut-over uses it to put the new image under the
-// passes Arma still draws. kindMask 0 = off.
-using BeforePassFn = void (*)(ID3D11DeviceContext* immediate, uint64_t frameNumber, PassKind next);
+// Called on the immediate context's thread, with hooks bypassed, before a draw runs whose shaders have a
+// role in kindMask (bit n = PassKind n) and whose colour target is the size of the back buffer (the main
+// view, not a PiP or reflection target). Returns true when it did its work: it is then not called again
+// this frame. On false it is tried again at the next pass (other targets or other role) that qualifies.
+// For a command list the call comes before the whole list, and only if the immediate context already has
+// the list's main-view targets bound (the callee works on what is bound). kindMask 0 = off.
+using BeforePassFn = bool (*)(ID3D11DeviceContext* immediate, uint64_t frameNumber, PassKind next);
 void setBeforePassCallback(BeforePassFn fn, uint32_t kindMask);
+// Called on Arma's render thread at Present, when recording of frame 'frameNumber' starts. Must be cheap.
+using FrameBeginFn = void (*)(uint64_t frameNumber);
+void setFrameBeginCallback(FrameBeginFn fn);
 // Called on Arma's render thread right after a snapshot was published. Must only signal.
 using PublishedFn = void (*)(uint64_t frameNumber);
 void setPublishedCallback(PublishedFn fn);

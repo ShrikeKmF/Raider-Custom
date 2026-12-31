@@ -22,6 +22,7 @@
 #include "core/config.h"
 #include "core/jobs.h"
 #include "core/log.h"
+#include "cutover/policy.h"
 #include "d3d12/image_diff.h"
 #include "d3d12/interop.h"
 #include "d3d12/shell_util.h"
@@ -916,8 +917,20 @@ void Renderer::Impl::renderFrame(const FrameSnapshot& frame) {
     LightingSources lightSources;
     moving.clear();
     const uint32_t staticCount = (draw && space.axesValid) ? scene.staticInstanceCount() : 0;
+    // Cut-over with only some pass kinds stopped: Arma's remaining 3D draws go on top of our image.
+    InjectPlan plan;
+    if (draw && settings().cutOver && cutover::enabled()) {
+        uint32_t remaining = 0;
+        bool anyStopped = false;
+        for (PassKind k : {PassKind::Opaque, PassKind::Terrain, PassKind::Vegetation, PassKind::Water, PassKind::Sky,
+                           PassKind::Clouds, PassKind::Transparent, PassKind::Particles}) {
+            if (cutover::passBlocked(k)) anyStopped = true;
+            else remaining |= 1u << static_cast<uint32_t>(k);
+        }
+        if (anyStopped) plan = makeInjectPlan(frame, remaining);
+    }
     if (draw) {
-        buildMovingFrame(frame, scene, space, moving);
+        buildMovingFrame(frame, scene, space, moving, plan);
         tracker.match(moving, space);
 
         // Moving instances, their last-frame transforms and bones go straight into upload memory, on all cores.
@@ -1163,12 +1176,24 @@ void Renderer::Impl::renderFrame(const FrameSnapshot& frame) {
         else if (moving.keptByArma) reason = "sky, water or effects are still drawn by Arma";
         else if (moving.loading || counts.meshesLoading || counts.texturesLoading) reason = "geometry or textures are still loading";
     }
+    // 'reason' covers everything the new image must hold itself. What Arma draws after the injection
+    // point is not a gap, but such an image may only go in at that point, never over Arma's finished one.
+    const bool injectable = draw && reason == nullptr && plan.active && plan.firstDraw != UINT32_MAX;
+    if (draw && !reason && moving.drawnOnTopByArma) reason = "Arma draws its remaining passes on top of it";
     const bool complete = draw && reason == nullptr;
     const bool handled = complete || (draw && allowPartial);
     if (draw) {
         targets.hizValid = true;
-        const uint64_t busy = interop::submitSceneCopy(handled ? targets.color->GetResource() : nullptr, frameFence.Get(), serial,
-                                                       frame.frameNumber, handled);
+        interop::SceneSubmit s;
+        s.color = (handled || injectable) ? targets.color->GetResource() : nullptr;
+        s.depth = injectable ? targets.depth->GetResource() : nullptr;   // rests in DEPTH_WRITE
+        s.srcDone = frameFence.Get();
+        s.srcDoneValue = serial;
+        s.frame = frame.frameNumber;
+        s.showBeforeUi = handled;
+        s.showAtInjection = injectable;
+        s.reversedZ = cam.reversedZ;
+        const uint64_t busy = interop::submitScene(s);
         if (busy) targets.colorBusyUntil = busy;
         std::memcpy(prevViewProj, cam.viewProj, sizeof(prevViewProj));
         std::memcpy(prevStaticOffset, space.staticOffset, sizeof(prevStaticOffset));
@@ -1196,6 +1221,8 @@ void Renderer::Impl::renderFrame(const FrameSnapshot& frame) {
     d.loading = moving.loading;
     d.notUnderstood = moving.notUnderstood;
     d.keptByArma = moving.keptByArma;
+    d.drawnOnTopByArma = moving.drawnOnTopByArma;
+    d.injectable = injectable;
     d.staticObjects = counts.staticObjects;
     d.staticModelsUsed = counts.staticModelsUsed;
     d.staticModelsReady = counts.staticModelsReady;
@@ -1262,7 +1289,7 @@ void Renderer::Impl::logReport() {
     }
     RTG_LOGI("render", "frame %llu: %s%s | GPU %.2f ms (cull %.2f, draw %.2f, pyramid+cull %.2f, draw %.2f, effects %.2f, finish %.2f) | "
                        "CPU frame %.2f ms, %u threads, %.2f ms in total, busiest %.2f ms",
-             static_cast<unsigned long long>(d.frame), d.imageComplete ? "complete" : "not shown: ", d.imageComplete ? "" : d.reason, gpu,
+             static_cast<unsigned long long>(d.frame), d.imageComplete ? "complete" : (d.injectable ? "for injection: " : "not shown: "), d.imageComplete ? "" : d.reason, gpu,
              d.gpuStageMs[0], d.gpuStageMs[1], d.gpuStageMs[2], d.gpuStageMs[3], d.gpuStageMs[4], d.gpuStageMs[5], d.cpuFrameMs,
              d.threadCount, workers, busiest);
     RTG_LOGI("render", "  instances %u (visible %u), clusters drawn %u, dropped %u | Arma world draws %u: moving %u, map objects %u, loading %u, "

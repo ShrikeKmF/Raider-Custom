@@ -49,6 +49,8 @@ public:
         uint32_t staticObjects = 0, staticModelsUsed = 0, staticModelsReady = 0;
         uint32_t meshesLoading = 0, texturesLoading = 0, meshesFailed = 0, unknownMaterials = 0;
         uint64_t geometryBytes = 0, textureBytes = 0;
+        uint32_t drawnOnTopByArma = 0;      // cut-over: Arma's own draws after the injection point
+        bool injectable = false;            // the frame may go into Arma's targets at the injection point
         bool lightFromArma[5] = {};         // sun colour, ambient, ground ambient, fog colour, exposure read from Arma's buffers
     };
     DetailedStats detailedStats() const;
