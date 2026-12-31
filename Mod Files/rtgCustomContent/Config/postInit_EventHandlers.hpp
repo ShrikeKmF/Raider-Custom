@@ -4,6 +4,14 @@
 // Runs scripts after init has completed
 class Extended_PostInit_EventHandlers
 {
+    class rtgsst_main
+    {
+        clientInit = "call rtgsst_fnc_seekerInit";
+    };
+    class RTG_Zen_Supply
+    {
+        clientInit = "call rtg_fnc_zenSupplyModules";
+    };
     class RTG_Uncon_Icon
     {
         init = "[] spawn { waitUntil {!isNull player}; [player] call rtg_fnc_unconIcon; };";
