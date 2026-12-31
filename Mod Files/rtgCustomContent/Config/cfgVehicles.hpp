@@ -103,6 +103,7 @@ class CfgVehicles
 
     // Vehicle
     #include "\rtgCustomContent\Config\Vehicles\magpie.hpp"
+    #include "\rtgCustomContent\Config\Vehicles\ghosthawk.hpp"
     #include "\rtgCustomContent\Config\Vehicles\crates.hpp"
     #include "\rtgCustomContent\Config\Vehicles\striker.hpp"
     #include "\rtgCustomContent\Config\Vehicles\isv.hpp"
