@@ -22,10 +22,12 @@ const GUID kNotifierGuid = {0x6b0b7f2e, 0x5c55, 0x4b5c, {0x9e, 0x0d, 0x3a, 0x1e,
 
 // Lifetime tracking without hooking Release (which every COM call in the process would pay for):
 // D3D11 releases an object's private data when the object is really destroyed, so a small COM object
-// stored as private data gets its last Release exactly then.
+// stored as private data gets its last Release exactly then. It does not depend on the hooks being in.
+enum class Tracked : uint8_t { Resource, Shader, View, Query, Layout, State };
+
 class DestroyNotifier final : public IUnknown {
 public:
-    explicit DestroyNotifier(void* resource) : resource_(resource) {}
+    DestroyNotifier(void* object, Tracked kind) : object_(object), kind_(kind) {}
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
         if (!out) return E_POINTER;
         if (riid == __uuidof(IUnknown)) {
@@ -40,32 +42,59 @@ public:
     ULONG STDMETHODCALLTYPE Release() override {
         ULONG left = refs_.fetch_sub(1, std::memory_order_acq_rel) - 1;
         if (left == 0) {
-            void* resource = resource_;
+            void* object = object_;
+            const Tracked kind = kind_;
             delete this;
-            if (ResourceRecord* rec = registry().resources.find(resource)) {
-                rec->alive.store(false, std::memory_order_release);
-                rec->lock.lock();
-                rec->shadow.reset();
-                rec->snapshot.reset();
-                rec->version = rec->snapshotVersion = 0;
-                rec->lock.unlock();
-            }
-            detail::resourceDestroyed(resource);
+            died(object, kind);
         }
         return left;
     }
 
 private:
     virtual ~DestroyNotifier() = default;
-    void* resource_;
+    static void died(void* object, Tracked kind) {
+        Registry& reg = registry();
+        switch (kind) {
+            case Tracked::Resource:
+                if (ResourceRecord* rec = reg.resources.find(object)) {
+                    rec->alive.store(false, std::memory_order_release);
+                    rec->lock.lock();
+                    rec->shadow.reset();
+                    rec->snapshot.reset();
+                    rec->version = rec->snapshotVersion = 0;
+                    rec->lock.unlock();
+                }
+                detail::resourceDestroyed(object);
+                break;
+            case Tracked::Shader:
+                if (ShaderRecord* rec = reg.shaders.find(object)) rec->alive.store(false, std::memory_order_release);
+                break;
+            case Tracked::View:
+                if (ViewRecord* rec = reg.views.find(object)) rec->alive.store(false, std::memory_order_release);
+                break;
+            case Tracked::Query:
+                if (QueryRecord* rec = reg.queries.find(object)) rec->alive.store(false, std::memory_order_release);
+                break;
+            case Tracked::Layout:
+                if (IdRecord* rec = reg.layouts.find(object)) rec->id.store(0, std::memory_order_release);
+                break;
+            case Tracked::State:
+                if (IdRecord* rec = reg.states.find(object)) rec->id.store(0, std::memory_order_release);
+                break;
+        }
+    }
+    void* object_;
+    Tracked kind_;
     std::atomic<ULONG> refs_{1};
 };
 
-void attachNotifier(ID3D11Resource* resource) {
-    DestroyNotifier* n = new (std::nothrow) DestroyNotifier(resource);
+// Call before marking the record alive: if the object already carried a notifier (D3D11 hands out the
+// same state object for the same description), replacing it reports a death first.
+void attachNotifier(void* object, Tracked kind) {
+    DestroyNotifier* n = new (std::nothrow) DestroyNotifier(object, kind);
     if (!n) return;
-    resource->SetPrivateDataInterface(kNotifierGuid, n);
-    n->Release();   // the resource now holds the only reference
+    static_cast<ID3D11DeviceChild*>(object)->SetPrivateDataInterface(kNotifierGuid, n);
+    n->Release();   // the object now holds the only reference
 }
 
 // Resets a record for a new object at this address.
@@ -79,6 +108,8 @@ void resetRecord(ResourceRecord& r, void* resource, uint8_t kind) {
     r.width = r.height = r.depth = r.mips = r.format = 0;
     r.samples = 1;
     r.bindFlags = r.usage = r.cpuAccess = 0;
+    r.depthSince.store(0, std::memory_order_relaxed);
+    r.depthWithColor.store(false, std::memory_order_relaxed);
     r.shadow.reset();
     r.snapshot.reset();
     r.version = r.snapshotVersion = 0;
@@ -209,12 +240,14 @@ Hash64 hashTextureLevel(uint32_t format, const void* data, uint32_t rowPitch, ui
 
 ShaderRecord* registerShader(void* shader, const void* bytecode, size_t size, int stage) {
     ShaderRecord* rec = registry().shaders.obtain(shader);
+    attachNotifier(shader, Tracked::Shader);
     ShaderKey key = hash64(bytecode, size);
     rec->key = key;
     rec->stage = static_cast<uint8_t>(stage);
     rec->cbMask.store(0x3FFF, std::memory_order_relaxed);
     rec->srvMask.store(0xFFFF, std::memory_order_relaxed);
     applyTable(*rec, shaderTable().find(key));
+    rec->alive.store(true, std::memory_order_release);
     probe::shaderCreated(rec, key, stage, bytecode, size);
     return rec;
 }
@@ -242,8 +275,8 @@ ResourceRecord* registerBuffer(ID3D11Resource* buffer, const void* descIn, const
     } else if (data && desc.Usage != D3D11_USAGE_DYNAMIC) {
         rec->contentKey.store(hash64(data, desc.ByteWidth) | 1, std::memory_order_relaxed);
     }
+    attachNotifier(buffer, Tracked::Resource);
     rec->alive.store(true, std::memory_order_release);
-    attachNotifier(buffer);
     return rec;
 }
 
@@ -264,8 +297,8 @@ ResourceRecord* registerTexture2D(ID3D11Resource* tex, const void* descIn, const
     // The key is the top mip of the first slice: enough to tell textures apart, and a fraction of the bytes.
     if (init && init->pSysMem && desc.Usage != D3D11_USAGE_DYNAMIC)
         rec->contentKey.store(hashTextureLevel(desc.Format, init->pSysMem, init->SysMemPitch, desc.Width, desc.Height), std::memory_order_relaxed);
+    attachNotifier(tex, Tracked::Resource);
     rec->alive.store(true, std::memory_order_release);
-    attachNotifier(tex);
     return rec;
 }
 
@@ -281,15 +314,16 @@ ResourceRecord* registerTexture3D(ID3D11Resource* tex, const void* descIn, const
     rec->bindFlags = desc.BindFlags;
     rec->usage = desc.Usage;
     rec->cpuAccess = desc.CPUAccessFlags;
+    attachNotifier(tex, Tracked::Resource);
     rec->alive.store(true, std::memory_order_release);
-    attachNotifier(tex);
     return rec;
 }
 
 ResourceRecord* resourceRecord(ID3D11Resource* resource) {
     if (!resource) return nullptr;
-    if (ResourceRecord* rec = registry().resources.find(resource)) return rec;
-    // Created before the hooks went in (or by DXGI): ask the object what it is. No content key is possible.
+    if (ResourceRecord* rec = liveResource(resource)) return rec;
+    // No record, or the record of an object that died at this address: created while the hooks were out
+    // (or by DXGI). Ask the object what it is. No content key is possible.
     g_madeAtBind.fetch_add(1, std::memory_order_relaxed);
     D3D11_RESOURCE_DIMENSION dim = D3D11_RESOURCE_DIMENSION_UNKNOWN;
     resource->GetType(&dim);
@@ -313,14 +347,17 @@ ResourceRecord* resourceRecord(ID3D11Resource* resource) {
 
 ViewRecord* registerView(void* view, ID3D11Resource* resource) {
     ViewRecord* v = registry().views.obtain(view);
+    attachNotifier(view, Tracked::View);
     v->resource = resource;
     v->rec = resourceRecord(resource);
+    v->alive.store(true, std::memory_order_release);
     return v;
 }
 
 ViewRecord* viewRecord(ID3D11View* view) {
     if (!view) return nullptr;
-    if (ViewRecord* v = registry().views.find(view)) return v;
+    if (ViewRecord* v = registry().views.find(view); v && v->alive.load(std::memory_order_relaxed)) return v;
+    g_madeAtBind.fetch_add(1, std::memory_order_relaxed);
     ID3D11Resource* resource = nullptr;
     view->GetResource(&resource);
     ViewRecord* v = registerView(view, resource);
@@ -330,6 +367,8 @@ ViewRecord* viewRecord(ID3D11View* view) {
 
 void registerQuery(void* query, uint32_t type, bool predicate) {
     QueryRecord* q = registry().queries.obtain(query);
+    attachNotifier(query, Tracked::Query);
+    q->alive.store(true, std::memory_order_release);
     q->type = type;
     q->predicate = predicate;
     q->tainted.store(false, std::memory_order_relaxed);
@@ -371,7 +410,9 @@ void registerLayout(void* layout, const void* elementsIn, uint32_t count) {
             store.idByHash.emplace(h, id);
         }
     }
-    registry().layouts.obtain(layout)->id = id;
+    IdRecord* rec = registry().layouts.obtain(layout);
+    attachNotifier(layout, Tracked::Layout);
+    rec->id.store(id, std::memory_order_release);
 }
 
 void registerState(void* state, int kind, const void* desc, size_t descSize) {
@@ -390,13 +431,15 @@ void registerState(void* state, int kind, const void* desc, size_t descSize) {
             store.idByHash.emplace(h, id);
         }
     }
-    registry().states.obtain(state)->id = id;
+    IdRecord* rec = registry().states.obtain(state);
+    attachNotifier(state, Tracked::State);
+    rec->id.store(id, std::memory_order_release);
 }
 
 uint32_t idOf(const PtrMap<IdRecord>& map, const void* object) {
     if (!object) return 0;
     const IdRecord* r = map.find(object);
-    return r ? r->id : 0;
+    return r ? r->id.load(std::memory_order_relaxed) : 0;
 }
 
 void markBackBuffer(ID3D11Resource* tex) {

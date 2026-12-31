@@ -17,7 +17,11 @@ namespace rtg::hook {
 constexpr uint32_t kCbSlots = 14;     // D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT
 constexpr uint32_t kSrvSlots = 16;    // DrawRecord keeps t0..t15
 
+// Every record has a way to know its object died (a destroy notifier, see registry.cpp), and that works
+// while the hooks are out as well. A record whose object died says nothing about a new object at the
+// same address: use the live*() lookups below, which treat such a record as absent.
 struct ShaderRecord {
+    std::atomic<bool> alive{false};
     ShaderKey key = 0;
     uint8_t stage = 0;                         // 0 vs 1 ps 2 gs 3 hs 4 ds
     std::atomic<uint8_t> role{0};              // PassKind from shader_table.json; refreshed when the table loads
@@ -40,6 +44,11 @@ struct ResourceRecord {
     uint32_t height = 0, depth = 0, mips = 0, format = 0, samples = 1;
     uint32_t bindFlags = 0, usage = 0, cpuAccess = 0;
 
+    // Depth targets: the frame the texture was first bound as one, and whether it was ever bound together
+    // with a colour target. A shadow map never is; the scene's depth buffer is. (Cut-over's skip rule.)
+    std::atomic<uint64_t> depthSince{0};
+    std::atomic<bool> depthWithColor{false};
+
     // Constant buffers: latest contents as uploaded through the immediate context.
     // 'shadow' is rewritten on every upload (no allocation); the shared snapshot is made only when a
     // recorded draw needs it, and reused by every draw until the next upload.
@@ -54,18 +63,20 @@ struct ResourceRecord {
 };
 
 struct ViewRecord {
+    std::atomic<bool> alive{false};
     void* resource = nullptr;
     ResourceRecord* rec = nullptr;
 };
 
 struct QueryRecord {
+    std::atomic<bool> alive{false};
     uint32_t type = 0;                       // D3D11_QUERY
     bool predicate = false;                  // made with CreatePredicate
     std::atomic<bool> tainted{false};        // a draw was skipped inside its Begin/End: its answer is not Arma's any more
     std::atomic<uint64_t> lastGood{0};       // last answer from an untainted run
 };
 
-struct IdRecord { uint32_t id = 0; };       // input layouts and state objects: dense id of their description
+struct IdRecord { std::atomic<uint32_t> id{0}; };   // input layouts and state objects: dense id of their description; 0 again when the object dies
 
 struct Registry {
     PtrMap<ShaderRecord> shaders{4096};
@@ -76,6 +87,19 @@ struct Registry {
     PtrMap<IdRecord> states{512};
 };
 Registry& registry();
+
+inline ResourceRecord* liveResource(const void* object) {
+    ResourceRecord* r = object ? registry().resources.find(object) : nullptr;
+    return r && r->alive.load(std::memory_order_relaxed) ? r : nullptr;
+}
+inline ShaderRecord* liveShader(const void* object) {
+    ShaderRecord* r = object ? registry().shaders.find(object) : nullptr;
+    return r && r->alive.load(std::memory_order_relaxed) ? r : nullptr;
+}
+inline QueryRecord* liveQuery(const void* object) {
+    QueryRecord* r = object ? registry().queries.find(object) : nullptr;
+    return r && r->alive.load(std::memory_order_relaxed) ? r : nullptr;
+}
 
 // Creation-time entry points, called by the device hooks. 'desc' types are the D3D11 structs.
 ShaderRecord* registerShader(void* shader, const void* bytecode, size_t size, int stage);

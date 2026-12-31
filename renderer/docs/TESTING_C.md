@@ -130,8 +130,10 @@ built from such content. What is actually checked, and the gap:
 - Level 1 cannot see which file a model came from: SQF has no command for it, and Arma's files and
   memory are not read. The DLL holds a list of model path prefixes of Creator DLC known to ship
   encrypted (`assets/blocklist.cpp`), extended by `<profile>\rtg_renderer\ebo_blocklist.txt`. SQF has
-  no list of its own: it asks the DLL (`mapCheck`) for the models it samples at mission start and for
-  every model the map walk meets, and for objects also asks `getAssetDLCInfo` for those DLCs' app ids.
+  no prefix list of its own. For the models it samples at mission start, and for every model the map
+  walk meets, it makes two checks the first time it sees the model: the path is put to the DLL
+  (`mapCheck`), and the object is put to `getAssetDLCInfo`, whose app id is compared with the Creator
+  DLC app ids in `fn_init.sqf` (`RTG_eboAppIds`). Either hit switches the renderer off for the session.
 - The DLL enforces it by itself as well: the map database drops objects with a listed model path
   (never stored, never written to the cache file, and left out when an older cache file is loaded);
   the asset cache refuses to bind such a model, and at every start deletes the mesh and texture files
@@ -233,6 +235,9 @@ Settings page:
    the values are still there after restarting the game.
 3. "Status" shows the JSON. The page shows the log path.
 
+Main menu: start the game and stay in the main menu for a minute. The DLL log has no `init` and no
+hooks-installed line (the menu's background world has no mission display, so SQF never calls the DLL).
+
 Shutdown and restart:
 1. End a mission (and separately: abort it, get kicked). The RPT says `shutdown sent` once; the DLL log
    shows it unhooking. The main menu runs at Arma's normal frame rate.
@@ -248,12 +253,15 @@ Admin forced settings (only the server can force):
    `["cutOver", true] call RTG_fnc_set` returns false; `["get", ["cutOver"]] call RTG_fnc_ext` is `"0"`.
 3. A client that joins later (JIP) gets the same values at start.
 4. From a **client**, run the same `remoteExec` line (and `[[["quality", 2]]] call RTG_fnc_forced`):
-   nothing changes on any machine, and the receiving clients' RPT says
+   nothing changes on any machine, the host included (a call remote-executed onto the host by a client
+   is refused there too), and the receiving machines' RPT says
    `forced settings ignored: not from the server`.
-5. `[[["enabled", true]]]` from the server changes nothing (the DLL only accepts forcing it off);
+5. Run the mission with its own `CfgRemoteExec` in `description.ext` and without the `RTG_fnc_forced`
+   entry: the server's call does not arrive. Add the entry from `addon/README.md`: it does.
+6. `[[["enabled", true]]]` from the server changes nothing (the DLL only accepts forcing it off);
    `[[["enabled", false]]]` switches the mod off on every client.
-6. `[[]] remoteExec ["RTG_fnc_forced", 0, true];` lifts them: the controls are free again.
-7. **Forced values do not persist.** Leave the server, start a single-player mission: the player's own
+7. `[[]] remoteExec ["RTG_fnc_forced", 0, true];` lifts them: the controls are free again.
+8. **Forced values do not persist.** Leave the server, start a single-player mission: the player's own
    values are back (`get` shows them, the page is not greyed out), and `settings.ini` in the profile's
    `rtg_renderer` folder never contained the forced values.
 

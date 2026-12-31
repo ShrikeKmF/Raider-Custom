@@ -11,6 +11,7 @@
 #include "hook/vtable_slots.h"
 #include "safety/safety.h"
 #include "capture/cb_pool.h"
+#include "capture/recorder.h"
 #include "core/log.h"
 #include <MinHook.h>
 #include <d3d11_1.h>
@@ -33,6 +34,9 @@ struct FlightSlot {
 FlightSlot g_flight[kFlightSlots];
 std::atomic<uint32_t> g_flightShared{0};   // the same count for threads that found every slot taken
 std::atomic<bool> g_listenersPaused{true}; // no listener callback may start (until install)
+// Maps a listener answered (the real Map never ran) whose Unmap has not come yet. While this is not zero
+// the hooks must stay in: without them Arma's Unmap would reach D3D11 for a texture that is not mapped.
+std::atomic<int32_t> g_answeredMaps{0};
 
 struct ThreadData {
     int depth = 0;                         // > 0: calls on this thread are ours and pass straight through
@@ -73,6 +77,7 @@ inline bool flightEnter(ThreadData& t) noexcept {
     if (t.flight) {
         // A plain store: pauseListeners() makes it visible with FlushProcessWriteBuffers before it reads.
         t.flight->busy.store(t.flight->busy.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        std::atomic_signal_fence(std::memory_order_seq_cst);   // the compiler keeps the store before the load; the flush does the rest
         if (!g_listenersPaused.load(std::memory_order_relaxed)) return true;
         t.flight->busy.store(t.flight->busy.load(std::memory_order_relaxed) - 1, std::memory_order_relaxed);
         return false;
@@ -161,7 +166,7 @@ struct CallScope {
 // ---------------------------------------------------------------- state tracking helpers
 
 inline void trackShader(ContextState& s, int stage, void* shader) {
-    const ShaderRecord* rec = shader ? registry().shaders.find(shader) : nullptr;
+    const ShaderRecord* rec = liveShader(shader);
     s.bound.shaderObject[stage] = shader;
     s.bound.shader[stage] = rec;
     ShaderKey key = rec ? rec->key : 0;
@@ -234,6 +239,11 @@ inline void trackTargets(ContextState& s, UINT count, ID3D11RenderTargetView* co
         }
     }
     const ViewRecord* d = viewRecord(dsv);
+    if (d && d->rec) {
+        // Kept for cut-over: a depth texture that has only ever been bound alone is a shadow map or the like.
+        if (!d->rec->depthSince.load(std::memory_order_relaxed)) d->rec->depthSince.store(capture::currentFrame(), std::memory_order_relaxed);
+        if (b.colorTargets[0] && !d->rec->depthWithColor.load(std::memory_order_relaxed)) d->rec->depthWithColor.store(true, std::memory_order_relaxed);
+    }
     b.depthTarget = d ? reinterpret_cast<uint64_t>(d->resource) : 0;
     b.depthFormat = d && d->rec ? d->rec->format : 0;
     b.targetIsBackBuffer = sizeFrom && sizeFrom->backBuffer;
@@ -555,6 +565,7 @@ CTX_DETOUR(HRESULT, Map, ID3D11Resource* resource, UINT subresource, D3D11_MAP t
                 ActiveMap& m = s->maps[s->mapCount++];
                 m = ActiveMap();
                 m.resource = resource; m.subresource = subresource; m.answered = true;
+                g_answeredMaps.fetch_add(1, std::memory_order_relaxed);
             }
             return static_cast<HRESULT>(answer);
         }
@@ -566,7 +577,7 @@ CTX_DETOUR(HRESULT, Map, ID3D11Resource* resource, UINT subresource, D3D11_MAP t
         if (reading) {
             fanOut(InterestReadbackSeen, [&](Listener& l) { l.onReadback(c, 1, resource, mapped, subresource); });
         } else if (subresource == 0 && s->mapCount < 16) {
-            ResourceRecord* rec = registry().resources.find(resource);
+            ResourceRecord* rec = liveResource(resource);
             // Only buffers someone will look at are remembered until Unmap.
             if (rec && rec->kind == 0 &&
                 (rec->constantBuffer || (g_listeners.load(std::memory_order_acquire)->anyInterest & InterestBufferWrite))) {
@@ -588,7 +599,10 @@ CTX_DETOUR(void, Unmap, ID3D11Resource* resource, UINT subresource) {
             if (m.resource != resource || m.subresource != subresource) continue;
             const ActiveMap found = m;
             m = s->maps[--s->mapCount];
-            if (found.answered) return;   // the original Map never happened
+            if (found.answered) {   // the original Map never happened
+                g_answeredMaps.fetch_sub(1, std::memory_order_relaxed);
+                return;
+            }
             // Copied before the original Unmap: the pointer is gone after it.
             if (found.rec && found.data) RTG_GUARDED(bufferWritten(s, c, found.rec, resource, found.data));
             break;
@@ -601,7 +615,7 @@ CTX_DETOUR(void, UpdateSubresource, ID3D11Resource* resource, UINT subresource, 
     ContextState* s = enter(c);
     CallScope scope(s);
     if (s && data && subresource == 0 && !box) {
-        if (ResourceRecord* rec = registry().resources.find(resource)) {
+        if (ResourceRecord* rec = liveResource(resource)) {
             if (rec->kind == 0) {
                 if (!rec->constantBuffer && rec->usage != D3D11_USAGE_DYNAMIC && g_recording.load(std::memory_order_relaxed)) {
                     // Filled once after creation: that fill is its content. Filled again: it is not immutable, no key.
@@ -762,7 +776,7 @@ CTX_DETOUR(void, Begin, ID3D11Asynchronous* async) {
     ContextState* s = enter(c);
     CallScope scope(s);
     if (s) {
-        QueryRecord* q = registry().queries.find(async);
+        QueryRecord* q = liveQuery(async);
         if (isOcclusion(q)) {
             q->tainted.store(false, std::memory_order_relaxed);
             for (QueryRecord*& open : s->openQueries)
@@ -777,7 +791,7 @@ CTX_DETOUR(void, End, ID3D11Asynchronous* async) {
     ContextState* s = enter(c);
     CallScope scope(s);
     if (s) {
-        QueryRecord* q = registry().queries.find(async);
+        QueryRecord* q = liveQuery(async);
         if (isOcclusion(q))
             for (QueryRecord*& open : s->openQueries)
                 if (open == q) { open = nullptr; break; }
@@ -799,7 +813,7 @@ CTX_DETOUR(HRESULT, GetData, ID3D11Asynchronous* async, void* data, UINT size, U
     HRESULT hr = CTX_ORIG(GetData, async, data, size, flags);
     scope.out();
     if (s && hr == S_OK && data && size) {
-        QueryRecord* q = registry().queries.find(async);
+        QueryRecord* q = liveQuery(async);
         if (q && q->type == D3D11_QUERY_OCCLUSION && size >= sizeof(UINT64) && !q->tainted.load(std::memory_order_relaxed))
             q->lastGood.store(*static_cast<const UINT64*>(data), std::memory_order_relaxed);
         fanOut(InterestReadbackSeen, [&](Listener& l) { l.onReadback(c, 0, async, data, size); });
@@ -1291,6 +1305,7 @@ bool install() {
         return false;
     }
     g_epoch.fetch_add(1, std::memory_order_relaxed);   // every known context reads its state again at its next call
+    g_answeredMaps.store(0, std::memory_order_relaxed);
     g_listenersPaused.store(false);
     g_installed.store(true, std::memory_order_release);
     g_live.store(safety::active(), std::memory_order_release);
@@ -1368,6 +1383,15 @@ bool pauseListeners(uint32_t timeoutMs) {
         if (GetTickCount64() >= until) return false;
         Sleep(1);
     }
+}
+
+bool waitAnsweredMaps(uint32_t timeoutMs) {
+    const ULONGLONG until = GetTickCount64() + timeoutMs;
+    while (g_answeredMaps.load(std::memory_order_relaxed) > 0) {
+        if (GetTickCount64() >= until) return false;
+        Sleep(1);
+    }
+    return true;
 }
 
 void setThreadInternal(bool internal) {

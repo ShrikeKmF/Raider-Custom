@@ -12,6 +12,7 @@
 #include "safety/safety.h"
 #include "world/map_db.h"
 #include <windows.h>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -133,8 +134,13 @@ std::string commandForce(const Args& a) {
             continue;
         }
         const SqfValue& value = v.items[1];
-        // Whole numbers only are meaningful here; a number is turned into the text the settings parser reads.
-        pairs.emplace_back(v.items[0].text, value.type == SqfValue::Type::Number ? std::to_string(static_cast<long long>(value.number)) : value.text);
+        std::string text = value.text;
+        if (value.type == SqfValue::Type::Number) {
+            // Whole numbers only are meaningful here; anything else becomes text the settings parser refuses.
+            const bool usable = std::isfinite(value.number) && value.number >= -1000.0 && value.number <= 1000.0;
+            text = usable ? std::to_string(static_cast<int>(value.number)) : std::string("out of range");
+        }
+        pairs.emplace_back(v.items[0].text, std::move(text));
     }
     runtime::forceSettings(pairs);
     return "ok";

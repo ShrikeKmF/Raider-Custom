@@ -312,7 +312,7 @@ public:
         // A copy or resolve into the back buffer is the blit of the finished 3D image: same meaning as a full-screen draw.
         hook::ContextState* s = hook::detail::currentContext();
         if (!s || s->deferred || !g_counting.load(std::memory_order_relaxed)) return;
-        const hook::ResourceRecord* rec = hook::registry().resources.find(dst);
+        const hook::ResourceRecord* rec = hook::liveResource(dst);
         if (rec && rec->backBuffer) {
             ++g_frame.sink.bbFullScreen;
             g_frame.sink.afterLastFullScreen = kNone;
@@ -669,8 +669,8 @@ bool isMainViewSize(uint32_t width, uint32_t height) {
 }
 
 bool isMainViewTarget(void* colorResource) {
-    const hook::ResourceRecord* rec = colorResource ? hook::registry().resources.find(colorResource) : nullptr;
-    return rec && rec->kind == 1 && rec->alive.load(std::memory_order_relaxed) && isMainViewSize(rec->width, rec->height);
+    const hook::ResourceRecord* rec = hook::liveResource(colorResource);
+    return rec && rec->kind == 1 && isMainViewSize(rec->width, rec->height);
 }
 
 }  // namespace rtg::capture

@@ -53,12 +53,18 @@ std::atomic<uint64_t> g_framesInjected{0}, g_failures{0};
 // Present thread only:
 uint32_t g_goodStreak = 0, g_coolDown = 0, g_recentFailures = 0, g_cleanFrames = 0;
 uint64_t g_lastSkipTick = 0;
+// Immediate context's thread only: the targets this frame's image went into (0 = not injected yet).
+uint64_t g_injectedColor = 0, g_injectedDepth = 0;
 
 void setSkipping(bool on) { detail::g_skipping.store(on, std::memory_order_release); }
 
 bool injectNow(ID3D11DeviceContext* ctx, uint64_t frame, PassKind next) {
     InjectFn fn = g_inject.load(std::memory_order_acquire);
     if (fn && fn(ctx, frame, next)) {
+        if (const hook::BoundState* bound = hook::boundState(ctx)) {
+            g_injectedColor = bound->colorTargets[0];
+            g_injectedDepth = bound->depthTarget;
+        }
         g_frameInjected.store(true, std::memory_order_relaxed);
         return true;
     }
@@ -97,6 +103,7 @@ void frameBegin(uint64_t frame) {
     enforceForcedFlags();
     const bool injected = g_frameInjected.exchange(false, std::memory_order_relaxed);
     const bool skipped = g_frameSkipped.exchange(false, std::memory_order_relaxed);
+    g_injectedColor = g_injectedDepth = 0;
     std::atomic<bool>& active = runtimeFlags().cutOverActive;
     if (!g_armed.load(std::memory_order_acquire)) {
         g_goodStreak = 0;
@@ -140,13 +147,14 @@ void frameBegin(uint64_t frame) {
     InjectReadyFn ready = g_ready.load(std::memory_order_acquire);
     const bool skip = !standDown && g_goodStreak >= kWarmUpFrames && g_coolDown == 0 && ready && ready(frame);
     setSkipping(skip);
-    // What SQF acts on (object view distance): on while skipping, and held through a short stand-down
-    // (map opened and closed, a glance through optics) so the distance is not flipped back and forth.
+    // What SQF acts on (object view distance): on while skipping, and held through any short pause that is
+    // not a failure (map opened and closed, a glance through optics, an image one frame late, warm-up) so
+    // the distance is not flipped back and forth. A failure drops it at once, above.
     const uint64_t now = GetTickCount64();
     if (skip) {
         g_lastSkipTick = now;
         active.store(true, std::memory_order_relaxed);
-    } else if (!standDown || now - g_lastSkipTick > kActiveHoldMs) {
+    } else if (now - g_lastSkipTick > kActiveHoldMs) {
         active.store(false, std::memory_order_relaxed);
     }
 }
@@ -162,6 +170,9 @@ bool answerable(const hook::ResourceRecord* rec) {
 }
 std::mutex g_stagingLock;   // readbacks are a handful per frame
 std::unordered_map<void*, StagingCopy> g_staging;
+// Copies from the session before this one. Arma may still be reading one it mapped just before the
+// shutdown, so they are kept until the shutdown after that instead of being freed.
+std::unordered_map<void*, StagingCopy> g_retiredStaging;
 
 void writeLuminance(StagingCopy& c, float value) {
     // Only formats whose first channel is a float we can write without guessing an encoding.
@@ -187,7 +198,7 @@ public:
 
     // Not tied to skipping being on now: a query with a skipped draw inside it has a wrong answer whenever it is read.
     bool onGetData(ID3D11DeviceContext*, void* async, void* data, uint32_t size, int* hr) override {
-        hook::QueryRecord* q = hook::registry().queries.find(async);
+        hook::QueryRecord* q = hook::liveQuery(async);
         if (!q || !q->tainted.load(std::memory_order_relaxed)) return false;   // untouched queries, timestamps included, are Arma's own
         if (q->type == D3D11_QUERY_OCCLUSION) {
             if (data && size >= sizeof(UINT64)) {
@@ -216,7 +227,7 @@ public:
         StagingCopy& copy = found->second;
         // The texture at this address must still be the one the copy was taken from. If its release was
         // missed and another took its place, Arma gets the real Map.
-        const hook::ResourceRecord* rec = hook::registry().resources.find(resource);
+        const hook::ResourceRecord* rec = hook::liveResource(resource);
         if (!answerable(rec) || rec->width != copy.width || rec->height != copy.height || rec->format != copy.format) {
             g_staging.erase(found);
             return false;
@@ -236,7 +247,7 @@ public:
     void onReadback(ID3D11DeviceContext*, int kind, void* object, const void* data, uint32_t subresource) override {
         // While nothing is skipped, what Arma reads is its own truth: remember it for later.
         if (kind != 1 || subresource != 0 || detail::enabled()) return;
-        const hook::ResourceRecord* rec = hook::registry().resources.find(object);
+        const hook::ResourceRecord* rec = hook::liveResource(object);
         if (!answerable(rec)) return;
         bool blocks = false;
         const uint32_t unit = hook::formatBytes(rec->format, &blocks);
@@ -312,8 +323,10 @@ void reset() {
     g_frameInjected.store(false, std::memory_order_relaxed);
     g_frameSkipped.store(false, std::memory_order_relaxed);
     g_goodStreak = g_coolDown = 0;
+    g_injectedColor = g_injectedDepth = 0;
     std::lock_guard<std::mutex> guard(g_stagingLock);
-    g_staging.clear();
+    g_retiredStaging.clear();
+    g_retiredStaging.swap(g_staging);
 }
 bool skippingNow() { return detail::enabled(); }
 
@@ -333,8 +346,21 @@ bool skipDraw(hook::ContextState& s, const DrawRecord& d, PassKind role) {
     // A draw recorded on a deferred context runs later, possibly in another frame, where nobody can
     // promise the new image is in: such draws are never skipped.
     if (s.deferred || !shouldSkip(d, role)) return false;
-    // Into the main view: only after this frame's image went in. Everything else: by the frame's decision.
-    if (capture::isMainViewSize(s.bound.targetWidth, s.bound.targetHeight) && !g_frameInjected.load(std::memory_order_relaxed)) return false;
+    const hook::BoundState& b = s.bound;
+    if (b.colorTargets[0]) {
+        // Something visible: only into the very targets this frame's image has already gone into.
+        if (!g_injectedColor || b.colorTargets[0] != g_injectedColor || b.depthTarget != g_injectedDepth) return false;
+    } else if (b.depthTarget && b.depthTarget == g_injectedDepth) {
+        // Depth only, into the injected depth buffer: the image's depth is already there.
+    } else {
+        // Depth only, elsewhere: skipped by the frame's decision if the texture is shadow-like, that is, it
+        // has existed for a whole frame and was never bound together with a colour target. The scene's own
+        // depth buffer (a pre-pass before the injection point, or a new one after a render-scale change)
+        // does not pass this test, so its draws stay.
+        const hook::ResourceRecord* depth = hook::liveResource(reinterpret_cast<const void*>(b.depthTarget));
+        const uint64_t since = depth ? depth->depthSince.load(std::memory_order_relaxed) : 0;
+        if (!depth || depth->depthWithColor.load(std::memory_order_relaxed) || !since || since >= capture::currentFrame()) return false;
+    }
     bool queryOpen = false;
     for (hook::QueryRecord* q : s.openQueries) queryOpen = queryOpen || q;
     if (queryOpen) {

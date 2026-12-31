@@ -7,6 +7,8 @@
     once the DLL reports cut-over as really in effect, and undoes it when it no longer is.
 */
 params ["_key", "_value"];
+// After fn_shutdown.sqf the DLL stays stopped until the next mission's init: nothing is sent to it.
+if (missionNamespace getVariable ["RTG_shutdownDone", false]) exitWith {false};
 if (_key in RTG_forcedKeys) exitWith {false};
 private _text = if (_value isEqualType true) then {["0", "1"] select _value} else {
     if (_value isEqualType 0) then {_value toFixed 0} else {str _value}

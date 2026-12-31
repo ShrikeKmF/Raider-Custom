@@ -474,10 +474,10 @@ public:
             r.kind = kind;
             r.firstFrame = frame;
             if (kind == 0) {
-                const hook::QueryRecord* q = hook::registry().queries.find(object);
+                const hook::QueryRecord* q = hook::liveQuery(object);
                 r.what = q ? queryTypeName(q->type) : "query created before the hooks";
             } else {
-                r.what = describeResource(hook::registry().resources.find(object));
+                r.what = describeResource(hook::liveResource(object));
             }
         }
         ++r.count;

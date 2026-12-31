@@ -20,7 +20,7 @@ void processExit();
 bool initialised();
 std::string stateText();          // "on" or "off:<reason>"
 std::string statusJson();
-std::string logPath();           // "<profile>\\rtg_renderer\\rtg_renderer.log": for display, never an absolute path
+std::string logPath();           // "(profile folder)\\rtg_renderer\\rtg_renderer.log": for display, never an absolute path
 // "force": the server's values for this session replace the ones forced before (an empty list clears them).
 // Keys and values outside core/config.h's allow-list are ignored and logged. Nothing is saved.
 void forceSettings(const std::vector<std::pair<std::string, std::string>>& pairs);

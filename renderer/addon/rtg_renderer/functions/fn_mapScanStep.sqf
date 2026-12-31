@@ -13,7 +13,8 @@ private _stateOnly = _s get "stateOnly";
 
 // Sends what has been collected for "mapBatch". False when the DLL reported an error, or when a model
 // in the batch is encrypted content (then nothing is sent and RTG_mapEncrypted is set).
-// Model paths met for the first time are put to the DLL's check first ("mapCheck").
+// Model paths met for the first time are put to the DLL's check first ("mapCheck"); the object's DLC
+// is checked with getAssetDLCInfo where the model is first met.
 private _flush = {
     private _new = _s get "newModels";
     if (count _new > 0) then {
@@ -100,6 +101,14 @@ while {(_units == 0 || {diag_tickTime < _deadline}) && !_failed} do {
                     if !(_model in RTG_modelSeen) then {
                         RTG_modelSeen set [_model, true];
                         (_s get "newModels") pushBack _model;
+                        // The DLC check on the object itself, next to the DLL's check of the path.
+                        private _appId = (getAssetDLCInfo _object) select 4;
+                        if (_appId isEqualType 0) then {_appId = _appId toFixed 0};
+                        if (_appId in RTG_eboAppIds) then {
+                            RTG_mapEncrypted = true;
+                            _s set ["verdict", "encrypted:" + _model];
+                            _failed = true;
+                        };
                         // A full list is checked at once, so the check never waits for a whole batch.
                         if (count (_s get "newModels") >= 40 && {!(call _flush)}) then {_failed = true};
                     };

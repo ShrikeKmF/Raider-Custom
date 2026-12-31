@@ -91,6 +91,10 @@ void setThreadInternal(bool internal);
 // more on another thread (true), or after timeoutMs with one still running (false). Only then may
 // anything a listener uses be freed. install() lets callbacks run again.
 bool pauseListeners(uint32_t timeoutMs);
+// After pauseListeners and before uninstall: waits until every Map a listener answered has had its Unmap
+// (the hooks swallow that Unmap; without them it would reach D3D11 for a texture that was never mapped).
+// False if one is still open after timeoutMs.
+bool waitAnsweredMaps(uint32_t timeoutMs);
 struct Bypass {
     Bypass();
     ~Bypass();

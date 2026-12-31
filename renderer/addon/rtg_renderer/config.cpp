@@ -43,13 +43,14 @@ class CfgFunctions
     };
 };
 
-// The server sends forced settings with remoteExec (fn_forced.sqf). Listed here so missions that only
-// allow named functions still let it through; the function itself checks that the sender is the server.
+// The server sends forced settings with remoteExec (fn_forced.sqf); the function itself checks that the
+// sender is the server. This entry only helps missions without a CfgRemoteExec of their own: a mission
+// that defines one in description.ext replaces this, and must list the function itself (addon/README.md).
 class CfgRemoteExec
 {
     class Functions
     {
-        class RTG_fnc_forced { allowedTargets = 0; jip = 1; };
+        class RTG_fnc_forced { allowedTargets = 0; };
     };
 };
 

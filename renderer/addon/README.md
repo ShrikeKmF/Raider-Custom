@@ -63,15 +63,34 @@ To make every client use the same values (fair play), run this **on the server**
 [[]] remoteExec ["RTG_fnc_forced", 0, true];                                      // lift them again
 ```
 
-- Keys: `quality` (0 to 2), `cutOver`, `newImage`, and `enabled`, which can only be forced **off**
-  (`["enabled", false]`). An admin can switch the mod off for everyone, never on.
+What can be forced is decided by the DLL alone; anything else in the list is ignored and logged:
+
+| Key | Values | |
+|---|---|---|
+| `quality` | 0, 1, 2 | Low, Medium, High |
+| `cutOver` | true / false | |
+| `newImage` | true / false | |
+| `enabled` | false only | an admin can switch the mod off for everyone, never on |
+
 - Only the server is listened to. A client accepts the call only when it was remote-executed by the
   server (owner 2); the same call from another client is dropped and written to that client's RPT.
 - Forced values are kept in the DLL's memory for the session with that server. They are never written
-  to the player's settings file, and are cleared at the start of the next mission.
+  to the player's settings file, and are replaced at the start of every mission (by the new server's
+  list, or by nothing).
 - A forced setting is greyed out on the client's settings page.
-- The addon's config lists `RTG_fnc_forced` in `CfgRemoteExec`, so missions that only allow named
-  functions let it through.
+- **Missions with their own `CfgRemoteExec`.** The addon's config allows `RTG_fnc_forced` for remote
+  execution, but a mission whose `description.ext` defines `CfgRemoteExec` replaces the addon's entry.
+  Such a mission must add this itself, or the call never arrives:
+
+  ```cpp
+  class CfgRemoteExec
+  {
+      class Functions
+      {
+          class RTG_fnc_forced { allowedTargets = 0; };
+      };
+  };
+  ```
 
 ## Numbers sent to the DLL
 

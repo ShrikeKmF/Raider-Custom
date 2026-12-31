@@ -17,8 +17,9 @@ All files are under `<profile>\rtg_renderer\` (`Documents\Arma 3\` for the defau
    `arma3battleye.exe`, or when the command line names BattlEye, and it takes its hooks out within half a
    second if BattlEye's module appears later. That is a last line of defence, not a licence to try: the
    half second is real, and what BattlEye makes of a hooked game in that time is not ours to decide.
-2. Put `rtg_renderer_x64.dll`, `supported_versions.txt` and the Agility SDK files next to each other in
-   the mod folder.
+2. Lay the mod folder out as `docs/BUILD.md` lists it: `rtg_renderer_x64.dll` and
+   `supported_versions.txt` side by side, the compiled shaders in `shaders\`, and the Agility SDK in its
+   own subfolder `D3D12\D3D12Core.dll` (not next to the DLL).
 3. Start the game once. `init` answers `off:this Arma 3 version is not in supported_versions.txt` and
    `rtg_renderer.log` has the line `game version a.b.c.d: not in supported_versions.txt`.
 4. Add that exact version to `supported_versions.txt` as `a.b.c.d probe`. Restart.
@@ -168,6 +169,9 @@ with Arma's render scale not at 100 % nothing is recognised as the main view, so
 | `set enabled 0` while running, then `1` | log "stopped: hooks out, renderer released", frame time equals the unmodded game; then "hooks installed" and "renderer started" again |
 | `force [["enabled","0"]]`, then `force []` | the same stop and start; `settings.ini` unchanged; `force [["enabled","1"]]` is ignored with a warning |
 | Profile name with `\`, `/`, `:` or `..`, or a profile whose folder is not found | `init` → `off:could not find the profile folder`; no file is written anywhere |
+| Default profile that was renamed in the game (its name is no longer the Windows user's name, its files are still in `Documents\Arma 3`) | `init` → `off:could not find the profile folder`. Expected: start with `-profiles=<folder>` or use a named profile |
+| Join a BattlEye server from a non-BattlEye session (once, on purpose) | hooks out within 0.5 s: `off:BattlEye is running`, log "hooks removed"; no `hooks installed` line after the mission starts there |
+| `shutdown`, then `set` or `force` anything | nothing starts: no `hooks installed` line until the next `init` |
 | Corrupt `shader_table_*.json` | error with a line number in the log; renderer draws nothing; original image |
 | Graphics card without feature level 12_0 (or rename `D3D12Core.dll`) | `off:Direct3D 12 could not be started` (or the feature message); hooks removed; game plays normally |
 | Alt-tab, change resolution, windowed ↔ fullscreen, several times | keeps working; log shows no error |
@@ -180,7 +184,7 @@ After a safety "off" (anything but `enabled = 0` or a forced off), the session s
 restarted; that is intended.
 
 The log never holds an absolute path or the profile's name; `get logPath` answers
-`<profile>\rtg_renderer\rtg_renderer.log` for the same reason.
+`(profile folder)\rtg_renderer\rtg_renderer.log` for the same reason.
 
 With ReShade, the Steam overlay, OBS or MSI Afterburner running, repeat "start" and "alt-tab": these also
 hook Present, and the combination is untested.

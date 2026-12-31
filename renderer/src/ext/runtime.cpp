@@ -49,6 +49,8 @@ HANDLE g_service = nullptr;              // a handle, not a std::thread: nothing
 constexpr uint32_t kDrainMs = 3000;      // how long shutdown waits for a callback that is still running
 bool g_rendererTouched = false;          // interop / renderer init was called (service thread; read after it stopped)
 bool g_trialListenerAdded = false;
+bool g_stoppedUntilInit = false;         // "shutdown" was called: nothing starts again before the next "init"
+std::atomic<bool> g_firstResizeDue{false};   // interop and renderer are made; their first sizing waits for a Present
 std::mutex g_resizeLock;                 // renderer start-up against a resize arriving from Arma's thread
 
 std::wstring widen(const std::string& s) {
@@ -158,13 +160,30 @@ void published(uint64_t) {
 class ResizeListener final : public hook::Listener {
 public:
     uint32_t interests() const override { return hook::InterestPresent; }
+    // Both run inside Arma's own Present / ResizeBuffers call on this swap chain, so it is alive here:
+    // interop::resize is only ever called from these two places.
     void onResize(IDXGISwapChain* sc, uint32_t width, uint32_t height) override {
         if (!g_rendererReady.load(std::memory_order_acquire) || !sc) return;
         DXGI_SWAP_CHAIN_DESC desc{};
         if (FAILED(sc->GetDesc(&desc))) return;
+        size(width, height, static_cast<uint32_t>(desc.BufferDesc.Format));
+    }
+    void onPresentBegin(IDXGISwapChain* sc) override {
+        if (!sc || !g_firstResizeDue.exchange(false, std::memory_order_acq_rel)) return;
+        // Once per start: the first sizing of the shared textures, which the service thread cannot do
+        // because it has no way to know the swap chain is still there.
+        DXGI_SWAP_CHAIN_DESC desc{};
+        if (!safety::checkHr(sc->GetDesc(&desc), "IDXGISwapChain::GetDesc")) return;
+        size(desc.BufferDesc.Width, desc.BufferDesc.Height, static_cast<uint32_t>(desc.BufferDesc.Format));
+        renderer().setAllowPartialImage(g_allowPartial.load());
+        g_rendererReady.store(true, std::memory_order_release);
+        RTG_LOGI("runtime", "renderer started at %ux%u", desc.BufferDesc.Width, desc.BufferDesc.Height);
+    }
+
+private:
+    static void size(uint32_t width, uint32_t height, uint32_t format) {
         std::lock_guard<std::mutex> guard(g_resizeLock);
-        if (interop::resize(width, height, static_cast<uint32_t>(desc.BufferDesc.Format)))
-            renderer().resize({width, height, static_cast<uint32_t>(desc.BufferDesc.Format)});
+        if (interop::resize(width, height, format)) renderer().resize({width, height, format});
     }
 };
 ResizeListener g_resizeListener;
@@ -173,8 +192,7 @@ ResizeListener g_resizeListener;
 
 void startRenderer() {
     ID3D11Device* device = hook::armaDevice();
-    IDXGISwapChain* swapChain = hook::armaSwapChain();
-    if (!device || !swapChain || !safety::active()) return;
+    if (!device || !safety::active()) return;
     try {
         g_rendererTouched = true;
         if (!interop::init(device)) {
@@ -185,14 +203,7 @@ void startRenderer() {
             safety::trip(safety::OffReason::D3D12Unavailable, "renderer init failed");
             return;
         }
-        DXGI_SWAP_CHAIN_DESC desc{};
-        if (!safety::checkHr(swapChain->GetDesc(&desc), "IDXGISwapChain::GetDesc")) return;
-        std::lock_guard<std::mutex> guard(g_resizeLock);
-        if (interop::resize(desc.BufferDesc.Width, desc.BufferDesc.Height, static_cast<uint32_t>(desc.BufferDesc.Format)))
-            renderer().resize({desc.BufferDesc.Width, desc.BufferDesc.Height, static_cast<uint32_t>(desc.BufferDesc.Format)});
-        renderer().setAllowPartialImage(g_allowPartial.load());
-        g_rendererReady.store(true, std::memory_order_release);
-        RTG_LOGI("runtime", "renderer started at %ux%u", desc.BufferDesc.Width, desc.BufferDesc.Height);
+        g_firstResizeDue.store(true, std::memory_order_release);   // the rest happens at Arma's next Present
     } catch (const std::exception& e) {
         safety::trip(safety::OffReason::Crashed, e.what());
     } catch (...) {
@@ -272,6 +283,11 @@ bool loadShaderTable() {
 // Hooks, recorder, threads. Only when safety allows and the master switch is on.
 bool startLocked() {
     if (g_started) return true;
+    // Asked again at every start, not only once per game session: BattlEye may have come in since.
+    if (safety::battlEyePresent()) {
+        safety::trip(safety::OffReason::BattlEye, "BattlEye was found before the hooks went in");
+        return false;
+    }
     const std::wstring cache = g_root + L"\\cache";
     CreateDirectoryW(cache.c_str(), nullptr);
     mapDb().setCacheFolder(cache);
@@ -297,7 +313,9 @@ bool startLocked() {
     }
     jobs::start();
     g_stopService.store(false);
-    g_serviceEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    // Made once and never closed: a safety trip on any thread may signal it at any time.
+    if (!g_serviceEvent) g_serviceEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    g_firstResizeDue.store(false);
     g_tripSeen.store(false);
     g_rendererTouched = false;
     g_service = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, &serviceMain, nullptr, 0, nullptr));
@@ -320,12 +338,13 @@ void stopLocked() {
         CloseHandle(g_service);
         g_service = nullptr;
     }
-    if (g_serviceEvent) CloseHandle(g_serviceEvent);
-    g_serviceEvent = nullptr;
 
     const bool drained = hook::pauseListeners(kDrainMs);
     if (drained) probe::stop();   // releases its queries while Arma's device is still known to the hooks
+    // A staging read answered by cut-over must get its Unmap while the hooks are still in to swallow it.
+    if (!hook::waitAnsweredMaps(500)) RTG_LOGW("runtime", "a readback answered by cut-over was still mapped when the hooks came out");
     hook::uninstall();
+    g_firstResizeDue.store(false);
     g_started = false;
     g_firstPresent.store(false);
     if (!drained) {
@@ -356,6 +375,7 @@ void stopLocked() {
 void applySettingsLocked() {
     if (!g_baseReady) return;
     if (safety::active() && settings().enabled) {
+        if (g_stoppedUntilInit) return;   // after "shutdown" only the next "init" starts anything
         if (startLocked()) applyModes();
     } else {
         stopLocked();   // off means off: as if the mod had never started
@@ -376,6 +396,9 @@ std::string stateText() {
 std::string init(const std::string& profileName, const std::string& productVersion, const std::string& world, const std::string& mapVersion) {
     std::lock_guard<std::mutex> guard(g_lock);
     g_world = world;
+    g_stoppedUntilInit = false;
+    clearForcedSettings();   // what another server forced does not carry over; this one sends its own after init
+    if (g_baseReady && safety::active() && safety::battlEyePresent()) safety::trip(safety::OffReason::BattlEye, "BattlEye was found at init");
     if (!g_baseReady) {
         const std::wstring profile = findProfileFolder(widen(profileName));
         if (profile.empty()) {
@@ -405,6 +428,8 @@ void shutdown() {
     if (!g_baseReady) return;
     RTG_LOGI("runtime", "shutdown");
     stopLocked();
+    g_stoppedUntilInit = true;
+    clearForcedSettings();
     saveSettingsFile();
     safety::setCrashMarker(false);
     log::flush();
@@ -432,7 +457,7 @@ bool reloadShaderTable() {
 
 // For showing to the player. Relative to the profile: the full path holds the Windows user's name, and
 // what SQF is told can end up in an .rpt file that gets passed around.
-std::string logPath() { return "<profile>\\rtg_renderer\\rtg_renderer.log"; }
+std::string logPath() { return "(profile folder)\\rtg_renderer\\rtg_renderer.log"; }
 
 std::string settingChanged(const std::string& key) {
     std::lock_guard<std::mutex> guard(g_lock);

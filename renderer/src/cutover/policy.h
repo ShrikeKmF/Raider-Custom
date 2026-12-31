@@ -41,9 +41,10 @@ void setLuminanceProvider(LuminanceProvider fn);
 //  - a frame is a skipping frame only after kWarmUpFrames injected frames in a row, and only if at its start
 //    runtimeFlags().newImage and settings().cutOver are on, the renderer handles the view of the newest
 //    snapshot, and the ready function says an image is there;
-//  - in a skipping frame, a blocked draw into the main view (any target of back-buffer size) is skipped only
-//    after that frame's injection returned true, so a refusal leaves no hole on screen; blocked draws into
-//    other targets (shadow maps) are skipped from the start of the frame;
+//  - in a skipping frame, a blocked draw with a colour target is skipped only if its colour and depth
+//    targets are the ones that frame's injection went into, so a refusal leaves no hole on screen; a
+//    depth-only draw is skipped if it goes into that injected depth buffer, or into a shadow-like texture
+//    (one that has existed for a whole frame and was never bound together with a colour target);
 //  - a refusal ends skipping for the rest of that frame;
 //  - draws recorded on deferred contexts are never skipped;
 //  - a skipping frame that ends with draws skipped and nothing injected is a failure, unless the player or

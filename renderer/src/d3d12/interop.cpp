@@ -13,6 +13,7 @@
 #include "core/log.h"
 #include "cutover/policy.h"
 #include "hook/hooks.h"
+#include "hook/registry.h"
 #include "safety/safety.h"
 #include "viewmodes/view_state.h"
 
@@ -99,6 +100,7 @@ struct State {
 
     Caps caps;
     std::atomic<bool> ready{false};
+    std::atomic<HWND> outputWindow{nullptr};   // Arma's window, for the foreground test only
 };
 
 State* g = nullptr;
@@ -292,22 +294,18 @@ bool resizeLocked(uint32_t width, uint32_t height, DXGI_FORMAT format) {
     return true;
 }
 
-// True while the window Arma presents to is the foreground window. Only asked when a key goes down.
+// True while the window Arma presents to is the foreground window. The window handle is the one
+// noted in resize(); the swap chain itself is never touched from Arma's draw path.
 bool armaHasKeyboard() {
-    IDXGISwapChain* swapChain = hook::armaSwapChain();
-    DXGI_SWAP_CHAIN_DESC desc = {};
-    if (!swapChain || FAILED(swapChain->GetDesc(&desc)) || !desc.OutputWindow) return false;
-    return GetForegroundWindow() == desc.OutputWindow;
+    const HWND window = g->outputWindow.load(std::memory_order_relaxed);
+    return window && GetForegroundWindow() == window;
 }
 
-// Is this texture the swap chain's back buffer? Asked afresh each time and released at once: a
-// reference kept across frames would make Arma's ResizeBuffers fail.
-bool isBackBuffer(ID3D11Texture2D* texture) {
-    IDXGISwapChain* swapChain = hook::armaSwapChain();
-    ComPtr<ID3D11Texture2D> backBuffer;
-    if (!swapChain || FAILED(swapChain->GetBuffer(0, IID_PPV_ARGS(&backBuffer)))) return false;
-    ComPtr<IUnknown> a, b;
-    return SUCCEEDED(backBuffer.As(&a)) && SUCCEEDED(texture->QueryInterface(IID_PPV_ARGS(&b))) && a == b;
+// Is this texture the swap chain's back buffer? Answered from the hooks' own record of the texture
+// (marked when the swap chain handed it out), without calling into the swap chain.
+bool isBackBuffer(ID3D11Resource* texture) {
+    const hook::ResourceRecord* rec = hook::registry().resources.find(texture);
+    return rec && rec->backBuffer && rec->alive.load(std::memory_order_relaxed);
 }
 
 // The one-key switch. Polled once per frame on Arma's render path; acts on the key going down,
@@ -380,7 +378,7 @@ void composeBody(ID3D11DeviceContext* ctx, uint64_t frame) {
     ComPtr<ID3D11Texture2D> target;
     if (!targetResource || FAILED(targetResource.As(&target))) { ++g->stats.kept; return; }
     // Only ever the swap chain's back buffer: any other target bound here is Arma's business.
-    if (!isBackBuffer(target.Get())) {
+    if (!isBackBuffer(targetResource.Get())) {
         if (!g->warnedTarget) {
             g->warnedTarget = true;
             RTG_LOGW("shell", "the interface is not being drawn into the back buffer; original image stays");
@@ -581,6 +579,11 @@ bool resize(uint32_t width, uint32_t height, uint32_t dxgiFormat) {
     if (!ready()) return false;
     try {
         hook::Bypass bypass;
+        // The only place the swap chain is asked anything: resize() is called from the Resize hook
+        // and at start-up, both while the caller holds the swap chain alive.
+        DXGI_SWAP_CHAIN_DESC desc = {};
+        IDXGISwapChain* swapChain = hook::armaSwapChain();
+        if (swapChain && SUCCEEDED(swapChain->GetDesc(&desc))) g->outputWindow.store(desc.OutputWindow, std::memory_order_relaxed);
         std::lock_guard<std::mutex> lock(g->lock);
         g->warnedTarget = false;
         return resizeLocked(width, height, static_cast<DXGI_FORMAT>(dxgiFormat));

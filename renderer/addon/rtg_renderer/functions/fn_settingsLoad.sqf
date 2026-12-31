@@ -13,7 +13,7 @@ private _width = 0.5;
 private _row = 0.05;
 
 private _background = _display ctrlCreate ["RscText", -1];
-_background ctrlSetPosition [_left - 0.01, _top - 0.01, _width + 0.02, _row * 12 + 0.02];
+_background ctrlSetPosition [_left - 0.01, _top - 0.01, _width + 0.02, _row * 13 + 0.02];
 _background ctrlSetBackgroundColor [0, 0, 0, 0.8];
 _background ctrlCommit 0;
 
@@ -75,14 +75,17 @@ _line = _line + 1;
 
 // State and where the log is.
 private _state = _display ctrlCreate ["RscStructuredText", -1];
-_state ctrlSetPosition [_left, _top + _row * _line + 0.005, _width, _row * 4];
+_state ctrlSetPosition [_left, _top + _row * _line + 0.005, _width, _row * 5];
+// Text from the DLL goes into structured text, where & < > are markup: they are written as entities first
+// (& before the others, or their own ampersands would be escaped again).
+private _plain = {((_this regexReplace ["&", "&amp;"]) regexReplace ["<", "&lt;"]) regexReplace [">", "&gt;"]};
 private _stateText = ["get", ["state"]] call RTG_fnc_ext;
 if (_stateText == "") then {_stateText = ["not loaded", "running"] select RTG_active};
 private _logPath = ["get", ["logPath"]] call RTG_fnc_ext;
 if (_logPath == "") then {_logPath = "rtg_renderer\rtg_renderer.log in your Arma 3 profile folder"};
-_state ctrlSetStructuredText parseText format ["<t size='0.85'>State: %1<br/>Log: %2<br/>F11: old/new image. Ctrl+Shift+F11: this page.<br/>Switching the renderer on takes effect at the next mission start.</t>", _stateText, _logPath];
+_state ctrlSetStructuredText parseText format ["<t size='0.85'>State: %1<br/>Log: %2<br/>F11: old/new image. Ctrl+Shift+F11: this page.<br/>After switching the renderer on, restart the mission: the image can change at once, but the map scan and the per-frame data only start with a mission.</t>", _stateText call _plain, _logPath call _plain];
 _state ctrlCommit 0;
-_line = _line + 4;
+_line = _line + 5;
 
 // Buttons: [label, tooltip, code]
 {

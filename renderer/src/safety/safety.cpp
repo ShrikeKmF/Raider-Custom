@@ -118,12 +118,14 @@ Level levelFor(const std::string& version) {
 }  // namespace
 
 bool battlEyePresent() {
-    return GetModuleHandleW(L"BEClient_x64.dll") != nullptr || GetModuleHandleW(L"BEClient.dll") != nullptr;
+    static const bool launchedWithIt = battlEyeLaunchSign() != nullptr;   // cannot change while the process lives
+    return launchedWithIt || GetModuleHandleW(L"BEClient_x64.dll") != nullptr || GetModuleHandleW(L"BEClient.dll") != nullptr;
 }
 
 OffReason checkAtLoad() {
     // BattlEye first, and nothing after it if found: no hooks, no threads, no files but the log line.
-    const char* launchSign = battlEyePresent() ? "BEClient is loaded in this process" : battlEyeLaunchSign();
+    const char* launchSign = battlEyeLaunchSign();
+    if (!launchSign && battlEyePresent()) launchSign = "BEClient is loaded in this process";
     if (launchSign) {
         g_checked.store(true);
         trip(OffReason::BattlEye, launchSign);

@@ -24,7 +24,7 @@ enum class Level { Off, ProbeOnly, Full };
 Level allowedLevel();
 std::string gameVersion();        // file version of the running exe, "a.b.c.d"; empty before checkAtLoad
 std::string detail();             // the detail text of the trip, for the log line and "status"
-bool battlEyePresent();           // BattlEye's client module is in this process right now
+bool battlEyePresent();           // BattlEye's client module is in this process right now, or the game was launched with BattlEye
 // Folder for the crash marker (<profile>/rtg_renderer). Reads and clears a marker left by the last session.
 void setRootFolder(const wchar_t* folder);
 // Written when cut-over starts changing what Arma draws, removed when it stops or the game exits normally.

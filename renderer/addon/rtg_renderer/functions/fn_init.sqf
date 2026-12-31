@@ -3,10 +3,15 @@
     Starts the DLL for this mission. If the DLL says "off:<reason>" (BattlEye running, unknown game
     version, hooks failed, switched off, ...) one chat line says so and nothing else runs; only the
     settings page stays reachable.
+    Nothing is started from the main menu: its background scene is a world without a mission display
+    (display 46), and this function waits for that display before it calls the DLL at all.
     BattlEye: the DLL refuses to do anything when BattlEye's client module is loaded, and BattlEye
     itself blocks unknown DLLs. There is no bypass; SQF only reports which of the two happened.
 */
 if (!hasInterface) exitWith {};
+if (!canSuspend) exitWith {_this spawn RTG_fnc_init};
+// In the main menu's background world this never comes true and the script ends with that world.
+waitUntil {!isNull findDisplay 46};
 
 RTG_active = false;
 RTG_trialRunning = false;
@@ -37,6 +42,9 @@ private _answer = ["init", [profileName, _version, worldName, RTG_mapVersion]] c
 if (_answer == "") exitWith {
     systemChat "RTG renderer is off: rtg_renderer_x64.dll did not load (missing, or blocked because BattlEye is on).";
 };
+// Settings forced by the server (fn_forced.sqf). Sent at every start, an empty list included and also
+// when the renderer is off, so this server's values always replace the last server's.
+call RTG_fnc_forcedSend;
 // The settings page is reachable whenever the DLL answered at all, also when it is off: a player who
 // switched the renderer off there must be able to switch it on again.
 // Interface hooks need the mission display, which may not exist yet at postInit.
@@ -71,11 +79,13 @@ if (_answer != "ok") exitWith {
 };
 RTG_active = true;
 
-// The mod stays off on maps built from encrypted content. Objects are sampled across the map once and
-// their model paths put to the DLL ("mapCheck": "ok" or "encrypted:<path>"); the map walk checks every
-// model it meets in the same way. Anything but "ok" switches the renderer off.
+// The mod stays off on maps built from encrypted content. Objects are sampled across the map once. Each
+// model met for the first time is checked twice: its path by the DLL ("mapCheck": "ok" or
+// "encrypted:<path>"), and the object's DLC by getAssetDLCInfo against the app ids above. The map walk
+// checks every model it meets in the same two ways. Either hit switches the renderer off.
 private _step = worldSize / 9;
 private _models = [];
+private _verdict = "ok";
 for "_ix" from 1 to 8 do {
     for "_iy" from 1 to 8 do {
         {
@@ -83,11 +93,14 @@ for "_ix" from 1 to 8 do {
             if (_model != "" && {!(_model in RTG_modelSeen)}) then {
                 RTG_modelSeen set [_model, true];
                 _models pushBack _model;
+                // [isDlc, isOwned, isInstalled, isAvailable, appId, dlcName]; the app id is compared as text.
+                private _appId = (getAssetDLCInfo _x) select 4;
+                if (_appId isEqualType 0) then {_appId = _appId toFixed 0};
+                if (_appId in RTG_eboAppIds) then {_verdict = "encrypted:" + _model};
             };
         } forEach ((nearestTerrainObjects [[_ix * _step, _iy * _step], [], 150, false, true]) select [0, 40]);
     };
 };
-private _verdict = "ok";
 for "_i" from 0 to (count _models - 1) step 60 do {
     if (_verdict == "ok") then {_verdict = ["mapCheck", _models select [_i, 60]] call RTG_fnc_ext};
 };
@@ -98,10 +111,6 @@ if (_verdict != "ok") exitWith {
     systemChat "RTG renderer is off until you restart the game: this map uses encrypted DLC content, which is never captured.";
     diag_log text format ["[RTG renderer] map check answered '%1'; staying off", _verdict];
 };
-
-// Settings forced by the server (fn_forced.sqf). Sent at every start, an empty list included, so what
-// the last server forced never carries over.
-call RTG_fnc_forcedSend;
 
 addMissionEventHandler ["EachFrame", {call RTG_fnc_frame}];
 
