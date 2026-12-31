@@ -9,9 +9,12 @@
     kit on a dedicated server or HC. If the mission turns the Role Arsenal off,
     the plain kit is read straight from kits.sqf.
 
-    The unit's loadout is saved here, before Eden attributes and the init box
-    run. If it has changed by the time the kit is ready, the mission set its
-    own loadout, so the kit is skipped and only the role is set.
+    The unit's weapons, uniform, vest and backpack are saved here, before Eden
+    attributes and the init box run. If they have changed by the time the kit
+    is ready, the mission set its own loadout, so the kit is skipped and only
+    the role is set. Headgear, facewear and linked items are not compared:
+    the game randomises those on spawn.
+    In Eden the plain kit goes on straight away so the unit shows its kit.
     INDFOR units get the INDFOR UAV terminal so they can link to their drones.
 
     Params:  0: OBJECT - unit (its config has rtg_role, a Role Arsenal role id)
@@ -19,13 +22,28 @@
 
 params [["_unit", objNull, [objNull]]];
 
-if (isNull _unit || {!local _unit} || {is3DEN}) exitWith {};
+if (isNull _unit || {!local _unit}) exitWith {};
 
 private _role = getText (configOf _unit >> "rtg_role");
 if (_role isEqualTo "") exitWith {};
 
+// What a mission maker would change: weapons, uniform, vest, backpack
+private _gearOf = {
+    params ["_u"];
+    [primaryWeapon _u, secondaryWeapon _u, handgunWeapon _u, uniform _u, vest _u, backpack _u]
+};
+
+if (is3DEN) exitWith {
+    if (isNil "RTGRA_kits") then { call compileScript ["\rtgCustomContent\RoleArsenal\data\kits.sqf"]; };
+    if (isNil "RTGRA_kits") exitWith {};
+    private _kit = +(RTGRA_kits getOrDefault [_role, []]);
+    if (_kit isEqualTo []) exitWith {};
+    if (count _kit == 2) then { _kit = _kit select 0; };
+    _unit setUnitLoadout _kit;
+};
+
 private _apply = {
-    params ["_unit", "_role", "_start"];
+    params ["_unit", "_role", "_start", "_gearOf"];
     // Locality can move before the kits are ready (HC transfer); the unit then keeps its config gear
     if (isNull _unit || {!local _unit} || {!alive _unit}) exitWith {};
 
@@ -40,7 +58,9 @@ private _apply = {
         _unit setVariable ["RTGRA_role", _role, true];
     };
 
-    if (getUnitLoadout _unit isNotEqualTo _start) exitWith {};
+    if (([_unit] call _gearOf) isNotEqualTo _start) exitWith {
+        diag_log text format ["[RTG] %1 (%2): loadout set by the mission, kit skipped", _unit, _role];
+    };
 
     private _kit = [];
     if (_usesRA && {hasInterface} && {!isNil "RTGRA_ready"}) then {
@@ -49,7 +69,9 @@ private _apply = {
         private _key = if (isNil "RTGRA_camo") then { _role } else { [_role] call RTGRA_fnc_findKit };
         _kit = +(RTGRA_kits getOrDefault [_key, []]);
     };
-    if (_kit isEqualTo []) exitWith {};
+    if (_kit isEqualTo []) exitWith {
+        diag_log text format ["[RTG] %1: no kit for role %2", _unit, _role];
+    };
 
     // kits.sqf holds a plain loadout or an extended [loadout, [[var, value]...]] pair
     private _base = _kit;
@@ -66,7 +88,7 @@ private _apply = {
     if (_usesRA) then { _unit setVariable ["RTGRA_kitRef", +_base, true]; };
 };
 
-private _args = [_unit, _role, getUnitLoadout _unit];
+private _args = [_unit, _role, [_unit] call _gearOf, _gearOf];
 
 if (getMissionConfigValue ["RTGRA_enabled", 1] isEqualTo 0) exitWith {
     [_apply, _args] call CBA_fnc_execNextFrame;
