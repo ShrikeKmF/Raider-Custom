@@ -1,0 +1,6 @@
+// RTG renderer baseline, package 1. Single player only.
+onLoadName = "RTG renderer baseline";
+onLoadMission = "Package 1 test scenes for the renderer plan";
+author = "Raider Tactical Group";
+enableDebugConsole = 2;
+disabledAI = 1;
