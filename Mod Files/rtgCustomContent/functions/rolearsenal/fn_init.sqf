@@ -103,7 +103,8 @@ RTGRA_roleMap = createHashMap;
 		["requires", getArray (_x >> "requires")],
 		["requiresAny", getArray (_x >> "requiresAny")],
 		["restricted", getNumber (_x >> "restricted") == 1],
-		["blackfoot", getNumber (_x >> "blackfoot") == 1]
+		["blackfoot", getNumber (_x >> "blackfoot") == 1],
+		["noAmmoLimit", getNumber (_x >> "noAmmoLimit") == 1]   // RTG: ammo carriers skip the spare mag / belt limits
 	]];
 } forEach ("true" configClasses (RTGRA_cfg >> "Roles"));
 

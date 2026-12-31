@@ -12,6 +12,7 @@ class CfgGlasses
         scope = 2;
         scopeArsenal = 2;
         author = "Raider Tactical Group";
+        dlc = "raiderTactical";
         displayName = "[RTG] Armband";
         picture = "\rtgCustomContent\Textures\Equipment\RTG Armband Purple UI.paa";
         hiddenSelectionsTextures[] = {"\rtgCustomContent\Textures\Equipment\RTG Armband Purple.paa"};
@@ -21,6 +22,7 @@ class CfgGlasses
         scope = 2;
         scopeArsenal = 2;
         author = "Raider Tactical Group";
+        dlc = "raiderTactical";
         displayName = "[RTG] Armband (Medium)";
         picture = "\rtgCustomContent\Textures\Equipment\RTG Armband Purple UI.paa";
         hiddenSelectionsTextures[] = {"\rtgCustomContent\Textures\Equipment\RTG Armband Purple.paa"};
@@ -30,6 +32,7 @@ class CfgGlasses
         scope = 2;
         scopeArsenal = 2;
         author = "Raider Tactical Group";
+        dlc = "raiderTactical";
         displayName = "[RTG] Armband (Medium 2)";
         picture = "\rtgCustomContent\Textures\Equipment\RTG Armband Purple UI.paa";
         hiddenSelectionsTextures[] = {"\rtgCustomContent\Textures\Equipment\RTG Armband Purple.paa"};
@@ -39,6 +42,7 @@ class CfgGlasses
         scope = 2;
         scopeArsenal = 2;
         author = "Raider Tactical Group";
+        dlc = "raiderTactical";
         displayName = "[RTG] Armband (Large)";
         picture = "\rtgCustomContent\Textures\Equipment\RTG Armband Purple UI.paa";
         hiddenSelectionsTextures[] = {"\rtgCustomContent\Textures\Equipment\RTG Armband Purple.paa"};
@@ -48,6 +52,7 @@ class CfgGlasses
         scope = 2;
         scopeArsenal = 2;
         author = "Raider Tactical Group";
+        dlc = "raiderTactical";
         displayName = "[RTG] Armband (XL)";
         picture = "\rtgCustomContent\Textures\Equipment\RTG Armband Purple UI.paa";
         hiddenSelectionsTextures[] = {"\rtgCustomContent\Textures\Equipment\RTG Armband Purple.paa"};
@@ -57,6 +62,7 @@ class CfgGlasses
         scope = 2;
         scopeArsenal = 2;
         author = "Raider Tactical Group";
+        dlc = "raiderTactical";
         displayName = "[RTG] Armband (XL 2)";
         picture = "\rtgCustomContent\Textures\Equipment\RTG Armband Purple UI.paa";
         hiddenSelectionsTextures[] = {"\rtgCustomContent\Textures\Equipment\RTG Armband Purple.paa"};
