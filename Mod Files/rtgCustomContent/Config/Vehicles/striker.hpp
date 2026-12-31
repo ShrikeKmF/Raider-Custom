@@ -89,3 +89,59 @@ class rtg_rush_cmd_g : rtg_rush_cmd
     typicalCargo[] = {"rtg_i_crewman"};
     dlc = "";
 }
+
+// Rush Apc
+class VVE_APC_Wheeled_01_apc_QAV;
+class rtg_rush_apc : VVE_APC_Wheeled_01_apc_QAV
+{
+    displayNameShort = "RUSH APC [3/8]";
+    displayName = "RUSH APC [3/8]";
+    editorSubcategory = "RTG_GROUND_ASSETS";
+    author = "Shrike";
+    scope = 2;
+    scopeCurator = 2;
+    side = WEST;
+    faction = "Raider_Tactical_F";
+    crew = "rtg_b_crewman";
+    typicalCargo[] = {"rtg_b_crewman"};
+    ace_cargo_space = 16;
+    mineDetectorRange = 50;
+    canAccessMineDetector = 1;
+    RTG_Vehicle_Gear
+}
+
+class rtg_rush_apc_g : rtg_rush_apc
+{
+    side = RESISTANCE;
+    faction = "Raider_Tactical_G_F";
+    crew = "rtg_i_crewman";
+    typicalCargo[] = {"rtg_i_crewman"};
+}
+
+// Rush Guardian Aa
+class VVE_APC_Wheeled_01_shorad_QAV;
+class rtg_rush_aa : VVE_APC_Wheeled_01_shorad_QAV
+{
+    displayNameShort = "RUSH GUARDIAN AA [3/0]";
+    displayName = "RUSH GUARDIAN AA [3/0]";
+    editorSubcategory = "RTG_GROUND_ASSETS";
+    author = "Shrike";
+    scope = 2;
+    scopeCurator = 2;
+    side = WEST;
+    faction = "Raider_Tactical_F";
+    crew = "rtg_b_crewman";
+    typicalCargo[] = {"rtg_b_crewman"};
+    ace_cargo_space = 16;
+    mineDetectorRange = 50;
+    canAccessMineDetector = 1;
+    RTG_Vehicle_Gear
+}
+
+class rtg_rush_aa_g : rtg_rush_aa
+{
+    side = RESISTANCE;
+    faction = "Raider_Tactical_G_F";
+    crew = "rtg_i_crewman";
+    typicalCargo[] = {"rtg_i_crewman"};
+}
