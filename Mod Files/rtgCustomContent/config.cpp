@@ -15,6 +15,29 @@ class CfgPatches {
         name = "[RTG] Custom Content";
         units[] = 
             {
+                // Units
+                "rtg_b_sc",
+                "rtg_b_tl",
+                "rtg_b_ar",
+                "rtg_b_at",
+                "rtg_b_medic",
+                "rtg_b_ammobearer",
+                "rtg_b_pltcmd",
+                "rtg_b_pltsgt",
+                "rtg_b_pltmedic",
+                "rtg_b_droneop",
+                "rtg_b_pilot",
+                "rtg_i_sc",
+                "rtg_i_tl",
+                "rtg_i_ar",
+                "rtg_i_at",
+                "rtg_i_medic",
+                "rtg_i_ammobearer",
+                "rtg_i_pltcmd",
+                "rtg_i_pltsgt",
+                "rtg_i_pltmedic",
+                "rtg_i_droneop",
+                "rtg_i_pilot",
                 // Editor Modules
                 "rtgModuleAISkill", 
                 "rtgModulePathing",
@@ -109,6 +132,7 @@ class CfgFunctions {
             class checkPouchUses {};
             class unconIcon {};
             class spawnCrate {};
+            class unitInit {};
         };
         class Arsenal {
             file = "rtgCustomContent\functions\arsenal";
@@ -154,6 +178,7 @@ class CfgFunctions {
 #include "\rtgCustomContent\Config\cfgFactionClasses.hpp"
 #include "\rtgCustomContent\Config\cfgEditorSubcategories.hpp"
 #include "\rtgCustomContent\Config\cfgEditorcategories.hpp"
+#include "\rtgCustomContent\Config\cfgGroups.hpp"
 #include "\rtgCustomContent\Config\postInit_EventHandlers.hpp"
 
 // AI

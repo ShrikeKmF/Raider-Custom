@@ -101,6 +101,9 @@ class CfgVehicles
     #include "\rtgCustomContent\Config\Equipment\Backpacks\Vehicle Grabbags.hpp"
     #include "\rtgCustomContent\Config\Equipment\Backpacks\Medical Backpack.hpp"
 
+    // Units
+    #include "\rtgCustomContent\Config\Units\units.hpp"
+
     // Vehicle
     #include "\rtgCustomContent\Config\Vehicles\ghosthawk.hpp"
     #include "\rtgCustomContent\Config\Vehicles\crates.hpp"

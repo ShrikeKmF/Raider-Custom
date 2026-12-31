@@ -24,4 +24,19 @@ class Extended_InitPost_EventHandlers
             init = "(_this select 0) allowCrewInImmobile true;";
         };
     };
+    // RTG prefab units put on their role kit
+    class rtg_b_soldier_base
+    {
+        class RTG_RoleKit
+        {
+            init = "_this call rtg_fnc_unitInit;";
+        };
+    };
+    class rtg_i_soldier_base
+    {
+        class RTG_RoleKit
+        {
+            init = "_this call rtg_fnc_unitInit;";
+        };
+    };
 };
