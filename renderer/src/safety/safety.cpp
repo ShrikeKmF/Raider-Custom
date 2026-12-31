@@ -7,6 +7,7 @@
 #include <cwctype>
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #include <vector>
 
@@ -117,9 +118,62 @@ Level levelFor(const std::string& version) {
 }
 }  // namespace
 
+// --- told by Windows when a module is loaded (ntdll's documented LdrRegisterDllNotification) ---
+struct LdrString {
+    USHORT Length;          // bytes
+    USHORT MaximumLength;
+    const wchar_t* Buffer;  // not null-terminated
+};
+struct LdrLoadedData {
+    ULONG Flags;
+    const LdrString* FullDllName;
+    const LdrString* BaseDllName;
+    void* DllBase;
+    ULONG SizeOfImage;
+};
+using LdrNotifyFn = void(CALLBACK*)(ULONG reason, const LdrLoadedData* data, void* context);
+using LdrRegisterFn = LONG(NTAPI*)(ULONG flags, LdrNotifyFn fn, void* context, void** cookie);
+
+std::atomic<bool> g_battlEyeLoading{false};
+std::atomic<void*> g_loadWake{nullptr};
+
+// Runs inside Windows' module loader, with its lock held: atomics and SetEvent only. No log, no lock
+// of ours, nothing that could load a module or wait for another thread.
+void CALLBACK moduleLoaded(ULONG reason, const LdrLoadedData* data, void*) {
+    static const wchar_t kName[] = L"beclient";
+    constexpr size_t kLength = sizeof(kName) / sizeof(kName[0]) - 1;
+    if (reason != 1 || !data || !data->BaseDllName || !data->BaseDllName->Buffer) return;   // 1 = loaded
+    const LdrString& name = *data->BaseDllName;
+    if (name.Length / sizeof(wchar_t) < kLength) return;
+    for (size_t i = 0; i < kLength; ++i) {
+        wchar_t c = name.Buffer[i];
+        if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
+        if (c != kName[i]) return;
+    }
+    g_battlEyeLoading.store(true);
+    hook::detail::setLive(false);   // from the next D3D11 call on, every hook is a plain jump to the original
+    if (void* wake = g_loadWake.load()) SetEvent(wake);
+}
+
+bool watchModuleLoads(void* wakeEvent) {
+    static std::atomic<int> registered{0};   // 0 not tried, 1 registered, 2 not available
+    g_loadWake.store(wakeEvent);
+    int expected = 0;
+    if (!registered.compare_exchange_strong(expected, 2)) return registered.load() == 1;
+    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    FARPROC entry = ntdll ? GetProcAddress(ntdll, "LdrRegisterDllNotification") : nullptr;
+    if (!entry) return false;
+    LdrRegisterFn reg = nullptr;
+    memcpy(&reg, &entry, sizeof(reg));
+    void* cookie = nullptr;   // never unregistered: this module is pinned once anything of ours is hooked
+    if (reg(0, &moduleLoaded, nullptr, &cookie) != 0) return false;
+    registered.store(1);
+    return true;
+}
+
 bool battlEyePresent() {
     static const bool launchedWithIt = battlEyeLaunchSign() != nullptr;   // cannot change while the process lives
-    return launchedWithIt || GetModuleHandleW(L"BEClient_x64.dll") != nullptr || GetModuleHandleW(L"BEClient.dll") != nullptr;
+    return launchedWithIt || g_battlEyeLoading.load() || GetModuleHandleW(L"BEClient_x64.dll") != nullptr || GetModuleHandleW(L"BEClient.dll") != nullptr;
 }
 
 OffReason checkAtLoad() {
@@ -175,7 +229,7 @@ void trip(OffReason r, const char* detailText) {
     if (Notifier fn = g_notifier.load(std::memory_order_acquire)) fn(r, detailText ? detailText : "");
 }
 
-bool active() { return g_checked.load(std::memory_order_acquire) && g_state.load(std::memory_order_acquire) == OffReason::None; }
+bool active() { return g_checked.load() && g_state.load() == OffReason::None && !g_battlEyeLoading.load(); }
 
 bool crashedLastTime() { return g_crashedLastTime.load(); }
 

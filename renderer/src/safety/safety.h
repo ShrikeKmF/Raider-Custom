@@ -34,6 +34,12 @@ void clearCrashMarkerAtExit();
 // Called once on every trip, on the thread that tripped (which may be inside a D3D11 hook): only signal.
 using Notifier = void (*)(OffReason reason, const char* detail);
 void setNotifier(Notifier fn);
+// Asks Windows (LdrRegisterDllNotification) to tell us the moment a BEClient module is loaded, once
+// per process. From inside that call only flags are set: active() is false and battlEyePresent() true
+// at once, and every hook passes straight through. wakeEvent (a Windows event, may be null) is
+// signalled so the watching thread can trip, log and take the hooks out; none of that is safe to do
+// while Windows is in the middle of loading a module. False: not available; polling is all there is.
+bool watchModuleLoads(void* wakeEvent);
 // For code on our own path: a failed HRESULT trips and returns false.
 bool checkHr(long hr, const char* what);
 }  // namespace rtg::safety

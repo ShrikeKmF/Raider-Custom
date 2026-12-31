@@ -56,6 +56,9 @@ struct ResourceRecord {
     struct AlignedFree { void operator()(uint8_t* p) const noexcept; };
     std::unique_ptr<uint8_t, AlignedFree> shadow;   // 64-byte aligned, width rounded up to 64 bytes
     bool mapped = false;              // under 'lock': Arma is writing into 'shadow' right now (see beginWrite)
+    // A shadow whose buffer died while Arma was still writing into it. Kept so that write lands in
+    // memory we own; freed when this record next has to keep one (or never: at most one per record).
+    std::unique_ptr<uint8_t, AlignedFree> retired;
     uint32_t version = 0, snapshotVersion = 0;   // version 0 = contents never seen (created before the hooks, not yet uploaded)
     std::shared_ptr<const std::vector<uint8_t>> snapshot;
     // An upload went by while contents were not being kept (a probe frame that is not a sample): what is
@@ -67,9 +70,11 @@ struct ResourceRecord {
     std::shared_ptr<const std::vector<uint8_t>> latest();
     // A DISCARD map on the immediate context: Arma writes straight into 'shadow' (which still holds the
     // buffer's last contents) between these two, instead of into the driver's memory. While it does,
-    // latest() hands out the snapshot from before and copies nothing. Null: no shadow, do not substitute.
-    uint8_t* beginWrite();
-    void endWrite();
+    // latest() hands out the contents from before the map if they were snapshotted, else nothing; it
+    // never reads the shadow. readersElsewhere: other threads may ask during the map (deferred contexts
+    // draw), so the snapshot is brought up to date first. Null: no shadow, do not substitute.
+    uint8_t* beginWrite(bool readersElsewhere);
+    bool endWrite();   // false: the map had already ended (the buffer died while mapped); nothing to carry forward
 };
 
 struct ViewRecord {

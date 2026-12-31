@@ -20,6 +20,9 @@ struct ActiveMap {
     uint32_t size = 0;                     // bytes to carry forward to 'real' at Unmap (the buffer's width at Map)
     uint32_t subresource = 0;
     bool answered = false;   // a listener answered the Map; the original was not called, so Unmap must not be either
+    // Deferred contexts: Arma was handed this instead of the record's shadow (two contexts may map one
+    // buffer at once). At Unmap it goes to the driver's memory and then into the context's uploads.
+    std::shared_ptr<std::vector<uint8_t>> own;
 };
 
 // Counters are written by the thread using the context and read at Present by the immediate thread;
@@ -65,6 +68,9 @@ void setRecording(bool on);
 void setKeepConstantBuffers(bool on);
 // False makes every hook a plain jump to the original (safety::trip). True only has effect while installed.
 void setLive(bool live);
+// A constant buffer died or was registered anew while Arma still held our memory for it: that map is
+// over without an Unmap. Keeps the count of such maps right.
+void substitutedMapLost();
 // Called when D3D11 destroys a tracked resource.
 void resourceDestroyed(void* resource);
 }  // namespace detail

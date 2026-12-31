@@ -16,9 +16,21 @@ namespace rtg::hook {
 
 namespace detail {
 void resourceDestroyed(void* resource);   // hooks.cpp: tells listeners
+void substitutedMapLost();                // hooks.cpp: one map fewer where Arma holds our memory
 }
 
 namespace {
+// Under the record's lock. The shadow goes; if Arma is still writing into it, it is set aside instead.
+void dropShadowLocked(ResourceRecord& r) {
+    if (r.mapped) {
+        r.mapped = false;
+        r.retired = std::move(r.shadow);
+        detail::substitutedMapLost();
+    } else {
+        r.shadow.reset();
+    }
+}
+
 // {6B0B7F2E-5C55-4B5C-9E0D-3A1E7B52A9C4}: private-data slot holding our destroy notifier.
 const GUID kNotifierGuid = {0x6b0b7f2e, 0x5c55, 0x4b5c, {0x9e, 0x0d, 0x3a, 0x1e, 0x7b, 0x52, 0xa9, 0xc4}};
 
@@ -61,7 +73,7 @@ private:
                 if (ResourceRecord* rec = reg.resources.find(object)) {
                     rec->alive.store(false, std::memory_order_release);
                     rec->lock.lock();
-                    rec->shadow.reset();
+                    dropShadowLocked(*rec);
                     rec->snapshot.reset();
                     rec->version = rec->snapshotVersion = 0;
                     rec->lock.unlock();
@@ -112,7 +124,7 @@ void resetRecord(ResourceRecord& r, void* resource, uint8_t kind) {
     r.bindFlags = r.usage = r.cpuAccess = 0;
     r.depthSince.store(0, std::memory_order_relaxed);
     r.depthWithColor.store(false, std::memory_order_relaxed);
-    r.shadow.reset();
+    dropShadowLocked(r);
     r.snapshot.reset();
     r.version = r.snapshotVersion = 0;
     r.lock.unlock();
@@ -171,7 +183,8 @@ void ResourceRecord::writeShadow(const void* data, uint32_t size) {
 
 void ResourceRecord::AlignedFree::operator()(uint8_t* p) const noexcept { _aligned_free(p); }
 
-uint8_t* ResourceRecord::beginWrite() {
+uint8_t* ResourceRecord::beginWrite(bool readersElsewhere) {
+    if (readersElsewhere) latest();   // the contents from before the map stay readable while Arma overwrites the shadow
     lock.lock();   // waits out a snapshot copy in progress, so no reader ever sees a half-written buffer
     uint8_t* memory = shadow.get();
     mapped = memory != nullptr;
@@ -179,12 +192,16 @@ uint8_t* ResourceRecord::beginWrite() {
     return memory;
 }
 
-void ResourceRecord::endWrite() {
+bool ResourceRecord::endWrite() {
     lock.lock();
-    mapped = false;
-    ++version;
+    const bool was = mapped;
+    if (was) {
+        mapped = false;
+        ++version;
+    }
     lock.unlock();
-    missed.store(false, std::memory_order_relaxed);
+    if (was) missed.store(false, std::memory_order_relaxed);
+    return was;
 }
 
 void ResourceRecord::adopt(const std::shared_ptr<const std::vector<uint8_t>>& contents) {
@@ -204,7 +221,9 @@ std::shared_ptr<const std::vector<uint8_t>> ResourceRecord::latest() {
     if (missed.load(std::memory_order_relaxed)) return result;
     lock.lock();
     bool stale = shadow && !mapped && version != 0 && (!snapshot || snapshotVersion != version);
-    if (!stale) result = snapshot;
+    // Mapped: the shadow is being overwritten. Only a snapshot of exactly the contents before the map is
+    // right; an older one would be wrong contents, so then there is nothing to give.
+    if (!stale && (!mapped || snapshotVersion == version)) result = snapshot;
     uint32_t size = width;
     lock.unlock();
     if (!stale) return result;
@@ -292,7 +311,6 @@ ResourceRecord* registerBuffer(ID3D11Resource* buffer, const void* descIn, const
     if (rec->constantBuffer) {
         rec->lock.lock();
         rec->shadow.reset(static_cast<uint8_t*>(_aligned_malloc((static_cast<size_t>(desc.ByteWidth) + 63) & ~static_cast<size_t>(63), 64)));
-        rec->mapped = false;
         if (rec->shadow && data) {
             memcpy(rec->shadow.get(), data, desc.ByteWidth);
             rec->version = 1;

@@ -50,6 +50,7 @@ constexpr uint32_t kDrainMs = 3000;      // how long shutdown waits for a callba
 bool g_rendererTouched = false;          // interop / renderer init was called (service thread; read after it stopped)
 bool g_trialListenerAdded = false;
 bool g_watchStarted = false;
+HANDLE g_watchEvent = nullptr;   // wakes the watch thread; made once, never closed
 bool g_stoppedUntilInit = false;         // "shutdown" was called: nothing starts again before the next "init"
 std::atomic<bool> g_firstResizeDue{false};   // interop and renderer are made; their first sizing waits for a Present
 std::mutex g_resizeLock;                 // renderer start-up against a resize arriving from Arma's thread
@@ -219,10 +220,13 @@ unsigned __stdcall battlEyeWatchMain(void*) {
     SetThreadDescription(GetCurrentThread(), L"rtg watch");
     hook::setThreadInternal(true);
     for (;;) {
-        Sleep(500);
-        if (!hook::anyHookIn()) continue;
-        if (safety::battlEyePresent()) safety::trip(safety::OffReason::BattlEye, "BEClient was loaded during the session");
-        if (safety::active()) continue;
+        // Woken at once when Windows reports a BEClient module loading (the hooks already pass straight
+        // through by then); the half-second poll is the backup.
+        if (g_watchEvent) WaitForSingleObject(g_watchEvent, 500);
+        else Sleep(500);
+        if (safety::state() == safety::OffReason::None && safety::battlEyePresent())
+            safety::trip(safety::OffReason::BattlEye, "BEClient was loaded during the session");
+        if (!hook::anyHookIn() || safety::active()) continue;
         hook::uninstall();   // after any trip, also one between missions: nothing of ours stays in Arma's functions
         log::flush();
     }
@@ -336,6 +340,9 @@ bool startLocked() {
     g_service = reinterpret_cast<HANDLE>(_beginthreadex(nullptr, 0, &serviceMain, nullptr, 0, nullptr));
     if (!g_watchStarted) {
         g_watchStarted = true;
+        g_watchEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);   // never closed, as the thread never ends
+        if (!safety::watchModuleLoads(g_watchEvent))
+            RTG_LOGW("runtime", "Windows would not report module loads; BattlEye loading later is noticed by polling only");
         if (const uintptr_t watch = _beginthreadex(nullptr, 0, &battlEyeWatchMain, nullptr, 0, nullptr)) CloseHandle(reinterpret_cast<HANDLE>(watch));
     }
     g_started = true;

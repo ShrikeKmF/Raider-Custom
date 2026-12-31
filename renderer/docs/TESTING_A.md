@@ -126,6 +126,11 @@ If that were ever wrong it would show as geometry flickering or jumping on exact
 After `shutdown` the log says "hooks removed, except the ones that note what Arma creates": between
 missions the device's Create* hooks stay in so the next mission can identify shaders made meanwhile.
 `set enabled 0`, any safety "off" and BattlEye appearing take those out too, within half a second.
+Windows also tells the DLL the moment a `BEClient*.dll` is loaded: every hook passes straight through
+from that instant, and the hooks are taken out of Arma's functions straight after by a separate thread
+(the log then has "BEClient was loaded during the session" followed by "hooks removed"). This has never
+run: we know no way to make BattlEye load into a game that was started without it. If the log has
+"Windows would not report module loads", only the half-second check is working.
 
 In every mode some frames are timed call by call (probe: the samples and one plain frame in 256;
 renderer: one frame in 32), and `status` → `timings.hookMsMainThread`

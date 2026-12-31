@@ -100,6 +100,8 @@ std::atomic<bool> g_recording{true};
 std::atomic<bool> g_keepCb{true};          // constant-buffer contents are kept at upload, until the recorder says which frames need them
 std::atomic<int32_t> g_substituted{0};     // DISCARD maps where Arma was handed our memory and Unmap has not carried it forward yet
 std::atomic<bool> g_noSubstitute{false};   // the hooks are about to come out: no new ones
+int32_t g_stuckMaps = 0;                   // under g_installLock: such maps that outlasted an earlier removal's wait, not waited for again
+std::atomic<bool> g_deferredDraws{false};  // a deferred context has drawn: other threads may read a constant buffer while it is mapped
 std::atomic<bool> g_creationLive{false};   // between missions: only the device's Create* hooks are in, and they only record
 std::atomic<bool> g_patched{false};        // some hook of ours is physically in Arma's functions (in use or not)
 std::vector<void*> g_usageTargets;         // hooked functions other than the device's Create* (context, swap chain)
@@ -355,14 +357,34 @@ ContextState* lookupContext(ID3D11DeviceContext* c, ThreadData& t) {
 
 // The hooks were out for a while (shutdown, then init for the next mission): what this context had bound
 // when they came out is not what it has bound now.
+// The context's open maps are forgotten. keepSubstituted: those where Arma holds our memory stay until
+// their Unmap. Otherwise (the context itself is gone) they are over, and no longer counted.
+void forgetMaps(ContextState& s, bool keepSubstituted) noexcept {
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < s.mapCount; ++i) {
+        ActiveMap& m = s.maps[i];
+        if (m.real && keepSubstituted) {
+            if (kept != i) s.maps[kept] = std::move(m);
+            ++kept;
+        } else if (m.real && (m.own || m.rec->endWrite())) {
+            g_substituted.fetch_sub(1);
+        }
+    }
+    for (uint32_t i = kept; i < s.mapCount; ++i) s.maps[i] = ActiveMap();
+    s.mapCount = kept;
+}
+
+inline void removeMap(ContextState& s, uint32_t i) noexcept {
+    const uint32_t last = --s.mapCount;
+    if (i != last) s.maps[i] = std::move(s.maps[last]);
+    s.maps[last] = ActiveMap();
+}
+
 void refreshContext(ContextState& s, ID3D11DeviceContext* c, ThreadData& t) noexcept {
     s.epoch = g_epoch.load(std::memory_order_relaxed);
     s.drawIndex = 0;
     // Maps where Arma holds our memory stay until their Unmap; everything else from before the gap goes.
-    uint32_t kept = 0;
-    for (uint32_t i = 0; i < s.mapCount; ++i)
-        if (s.maps[i].real) s.maps[kept++] = s.maps[i];
-    s.mapCount = kept;
+    forgetMaps(s, true);
     for (QueryRecord*& q : s.openQueries) q = nullptr;
     ++t.depth;
     try {
@@ -402,6 +424,7 @@ inline bool deviceTracked(ID3D11Device* d) {
 
 inline bool drawBegin(ContextState* s, ID3D11DeviceContext* c) {
     ContextCounters::add(s->counters.draws, 1);
+    if (s->deferred && !g_deferredDraws.load(std::memory_order_relaxed)) g_deferredDraws.store(true, std::memory_order_relaxed);
     bool keep = true;
     if (g_recording.load(std::memory_order_relaxed)) {
         const uint32_t index = s->drawIndex;
@@ -568,27 +591,49 @@ inline void bufferWritten(ContextState* s, ID3D11DeviceContext* c, ResourceRecor
 }
 
 // A write Map of a constant buffer whose contents are wanted. Reading back from the memory the driver
-// hands out is the one thing never to do (it may be write-combined). So for a DISCARD map on the immediate
-// context Arma is handed the record's shadow to write into: ordinary memory, 64-byte aligned, still
-// holding the buffer's last contents. Unmap carries it forward into the driver's memory. Every such map
-// is counted in g_substituted until that has happened, whatever state the hooks are in by then.
-// Not for deferred contexts (two may map one buffer at once) or other map types: those are read at Unmap.
+// hands out is the one thing never to do (it may be write-combined). So for a DISCARD map Arma is handed
+// ordinary memory of ours to write into, and Unmap carries it forward into the driver's memory:
+//   immediate context  the record's shadow (64-byte aligned, still holding the buffer's last contents)
+//   deferred context   a pooled block of its own (two contexts may map one buffer at once), which then
+//                      becomes the context's upload without another copy
+// Every such map is counted in g_substituted until that has happened, whatever state the hooks are in
+// by then. Other map types (NO_OVERWRITE, WRITE) are still read at Unmap.
 inline void beginConstantBufferMap(ContextState* s, ActiveMap& m, ResourceRecord* rec, D3D11_MAP type, D3D11_MAPPED_SUBRESOURCE* mapped) {
-    if (type != D3D11_MAP_WRITE_DISCARD || s->deferred || g_noSubstitute.load(std::memory_order_relaxed)) return;
-    uint8_t* memory = rec->beginWrite();
-    if (!memory) return;
+    if (type != D3D11_MAP_WRITE_DISCARD) return;
+    // Counted first, flag read second; the remover sets the flag first and reads the count second, all in
+    // one order (seq_cst). So either the remover sees this map and waits for it, or this sees the flag.
+    g_substituted.fetch_add(1);
+    uint8_t* memory = nullptr;
+    if (!g_noSubstitute.load()) {
+        try {
+            if (s->deferred) {
+                m.own = capture::acquireCbVector(rec->width);
+                memory = m.own->data();
+            } else {
+                memory = rec->beginWrite(g_deferredDraws.load(std::memory_order_relaxed));
+            }
+        } catch (...) {
+            memory = nullptr;   // no memory for it: Arma keeps the driver's, as if this had not been tried
+        }
+    }
+    if (!memory) {
+        m.own.reset();
+        g_substituted.fetch_sub(1);
+        return;
+    }
     m.real = mapped->pData;
     m.data = memory;
     m.size = rec->width;
     mapped->pData = memory;
-    g_substituted.fetch_add(1, std::memory_order_relaxed);
 }
 
 // The one step that must never be lost: what Arma wrote goes to the driver's memory.
-inline void forwardSubstituted(const ActiveMap& m) noexcept {
+// False: the buffer died while mapped, so there is no driver memory any more and the map was uncounted then.
+inline bool forwardSubstituted(const ActiveMap& m) noexcept {
+    if (!m.own && !m.rec->endWrite()) return false;
     memcpy(m.real, m.data, m.size);
-    m.rec->endWrite();
-    g_substituted.fetch_sub(1, std::memory_order_relaxed);
+    g_substituted.fetch_sub(1);
+    return true;
 }
 
 // Unmap arriving while the hooks are passive (a safety trip between Map and Unmap) or after the
@@ -600,18 +645,31 @@ void forwardOrphan(ID3D11DeviceContext* c, ID3D11Resource* resource, UINT subres
         ActiveMap& m = s->maps[i];
         if (!m.real || m.resource != resource || m.subresource != subresource) continue;
         forwardSubstituted(m);
-        m = s->maps[--s->mapCount];
+        removeMap(*s, i);
         return;
     }
 }
 
-inline void endConstantBufferMap(ContextState* s, ID3D11DeviceContext* c, const ActiveMap& m, void* resource) {
-    forwardSubstituted(m);
+inline void endConstantBufferMap(ContextState* s, ID3D11DeviceContext* c, ActiveMap& m, void* resource) {
+    if (!forwardSubstituted(m)) return;
     ContextCounters::add(s->counters.writes, 1);
     ContextCounters::add(s->counters.cbBytes, m.size);
     const size_t size = m.size;
     const void* data = m.data;
+    // Recorded now, in effect when the list is executed: kept with the context until then.
+    if (m.own) s->cbUploads.emplace_back(m.rec, m.own);
     fanOut(InterestBufferWrite, [&](Listener& l) { l.onBufferWrite(c, resource, data, size); });
+}
+
+// An entry left for this subresource by a Map that never had its Unmap (the buffer died mapped and its
+// address is in use again): it would otherwise sit in the list for good.
+inline void dropStaleMap(ContextState* s, void* resource, UINT subresource) noexcept {
+    for (uint32_t i = s->mapCount; i-- > 0;) {
+        ActiveMap& m = s->maps[i];
+        if (m.resource != resource || m.subresource != subresource || m.answered) continue;
+        if (m.real && (m.own || m.rec->endWrite())) g_substituted.fetch_sub(1);
+        removeMap(*s, i);
+    }
 }
 
 CTX_DETOUR(HRESULT, Map, ID3D11Resource* resource, UINT subresource, D3D11_MAP type, UINT flags, D3D11_MAPPED_SUBRESOURCE* mapped) {
@@ -645,6 +703,7 @@ CTX_DETOUR(HRESULT, Map, ID3D11Resource* resource, UINT subresource, D3D11_MAP t
             if (rec && rec->kind == 0) {
                 const bool listened = (g_listeners.load(std::memory_order_acquire)->anyInterest & InterestBufferWrite) != 0;
                 const bool keep = rec->constantBuffer && g_keepCb.load(std::memory_order_relaxed);
+                if (s->mapCount) dropStaleMap(s, resource, subresource);
                 if ((keep || listened) && s->mapCount < 16) {
                     // Only buffers someone will look at are remembered until Unmap.
                     ActiveMap& m = s->maps[s->mapCount++];
@@ -670,14 +729,14 @@ CTX_DETOUR(void, Unmap, ID3D11Resource* resource, UINT subresource) {
         for (uint32_t i = s->mapCount; i-- > 0;) {
             ActiveMap& m = s->maps[i];
             if (m.resource != resource || m.subresource != subresource) continue;
-            const ActiveMap found = m;
-            m = s->maps[--s->mapCount];
+            ActiveMap found = std::move(m);
+            removeMap(*s, i);
             if (found.answered) {   // the original Map never happened
                 g_answeredMaps.fetch_sub(1, std::memory_order_relaxed);
                 return;
             }
             // Before the original Unmap: the driver's pointer is gone after it.
-            if (found.real) endConstantBufferMap(s, c, found, resource);
+            if (found.real) RTG_GUARDED(endConstantBufferMap(s, c, found, resource));
             else if (found.rec && found.data) RTG_GUARDED(bufferWritten(s, c, found.rec, resource, found.data));
             break;
         }
@@ -944,7 +1003,7 @@ CTX_DETOUR(HRESULT, FinishCommandList, BOOL restoreState, ID3D11CommandList** li
         }
         s->cbUploads.clear();   // the recorder has taken what it wanted
         s->drawIndex = 0;
-        s->mapCount = 0;
+        forgetMaps(*s, false);   // a map still open here is over
         if (!restoreState) {
             resetBound(*s);
             targetsChanged(s, c);
@@ -1082,7 +1141,7 @@ HRESULT STDMETHODCALLTYPE hk_CreateDeferredContext(ID3D11Device* d, UINT flags, 
             s->epoch = g_epoch.load(std::memory_order_relaxed);
             resetBound(*s);
             s->drawIndex = 0;
-            s->mapCount = 0;
+            forgetMaps(*s, false);   // left by a context that used to be at this address
             s->cbUploads.clear();
             for (QueryRecord*& q : s->openQueries) q = nullptr;
             s->capture.reset();
@@ -1389,7 +1448,8 @@ bool install() {
     }
     g_epoch.fetch_add(1, std::memory_order_relaxed);   // every known context reads its state again at its next call
     g_answeredMaps.store(0, std::memory_order_relaxed);
-    g_noSubstitute.store(false, std::memory_order_release);
+    g_device.store(nullptr, std::memory_order_release);   // one kept through a suspension may be gone by now
+    g_noSubstitute.store(false);
     g_creationLive.store(false, std::memory_order_release);   // 'live' covers creation from here
     g_patched.store(true, std::memory_order_release);
     g_listenersPaused.store(false);
@@ -1407,14 +1467,31 @@ void removeHooks(bool keepCreation) {
     if (!g_patched.load(std::memory_order_acquire)) return;
     // Arma may be between a Map that was handed our memory and its Unmap. The Unmap hook must still be
     // there to carry the bytes forward, so no new such map starts and the open ones are waited for.
-    g_noSubstitute.store(true, std::memory_order_release);
+    // Flag stored, then count read, both seq_cst: see beginConstantBufferMap.
+    g_noSubstitute.store(true);
+    int32_t open = g_substituted.load();
+    // A map that outlasted an earlier wait (Arma never unmapped it) is not waited for again; if it has
+    // ended since, the count has gone down and so does what is allowed for.
+    if (g_stuckMaps > open) g_stuckMaps = open > 0 ? open : 0;
     const ULONGLONG until = GetTickCount64() + 2000;
-    while (g_substituted.load(std::memory_order_acquire) > 0 && GetTickCount64() < until) Sleep(0);
-    if (g_substituted.load(std::memory_order_acquire) > 0)
+    while (open > g_stuckMaps && GetTickCount64() < until) {
+        Sleep(0);
+        open = g_substituted.load();
+    }
+    if (open > g_stuckMaps) {
         RTG_LOGE("hook", "a constant buffer was still mapped with our memory after 2 s; its contents may be lost");
+        g_stuckMaps = open;
+    }
     g_live.store(false, std::memory_order_release);
-    g_creationLive.store(keepCreation && safety::active(), std::memory_order_release);
-    if (g_creationLive.load(std::memory_order_acquire)) {
+    // A trip sets safety's state and then clears g_creationLive (setLive). Asking safety again after
+    // our store means one of the two always sees the other: the flag cannot stay on after a trip.
+    bool keep = keepCreation && safety::active();
+    g_creationLive.store(keep);
+    if (keep && !safety::active()) {
+        g_creationLive.store(false);
+        keep = false;
+    }
+    if (keep) {
         for (void* target : g_usageTargets) MH_QueueDisableHook(target);
         MH_ApplyQueued();   // one pass with other threads suspended
     } else {
@@ -1423,9 +1500,11 @@ void removeHooks(bool keepCreation) {
     }
     // Trampolines are kept (no MH_Uninitialize): a thread may still be inside a detour and about to call one.
     g_installed.store(false, std::memory_order_release);
-    g_device.store(nullptr, std::memory_order_release);
+    // Suspended: Arma's device stays known (as an address to compare, never used), so only what it
+    // creates is noted. install() forgets it and the first Present after that finds it again.
+    if (!keep) g_device.store(nullptr, std::memory_order_release);
     g_swapChain.store(nullptr, std::memory_order_release);
-    if (g_creationLive.load(std::memory_order_acquire)) RTG_LOGI("hook", "hooks removed, except the ones that note what Arma creates");
+    if (keep) RTG_LOGI("hook", "hooks removed, except the ones that note what Arma creates");
     else RTG_LOGI("hook", "hooks removed; Arma's D3D11 functions are as they were");
 }
 }  // namespace
@@ -1436,7 +1515,7 @@ bool anyHookIn() { return g_patched.load(std::memory_order_acquire); }
 
 bool installed() { return g_installed.load(std::memory_order_acquire); }
 
-ID3D11Device* armaDevice() { return g_device.load(std::memory_order_acquire); }
+ID3D11Device* armaDevice() { return g_installed.load(std::memory_order_acquire) ? g_device.load(std::memory_order_acquire) : nullptr; }
 IDXGISwapChain* armaSwapChain() { return g_swapChain.load(std::memory_order_acquire); }
 
 void addListener(Listener* l) {
@@ -1534,6 +1613,8 @@ void setCallTiming(bool on) { g_timing.store(on, std::memory_order_relaxed); }
 void setRecording(bool on) { g_recording.store(on, std::memory_order_relaxed); }
 void setKeepConstantBuffers(bool on) { g_keepCb.store(on, std::memory_order_relaxed); }
 
+void substitutedMapLost() { g_substituted.fetch_sub(1); }
+
 void resourceDestroyed(void* resource) {
     if (!g_live.load(std::memory_order_relaxed)) return;
     fanOut(InterestResourceReleased, [&](Listener& l) { l.onResourceReleased(resource); });
@@ -1542,7 +1623,7 @@ void resourceDestroyed(void* resource) {
 // safety::trip ends up here: from the next call on, every hook is a plain jump to the original.
 void setLive(bool live) {
     g_live.store(live && g_installed.load(std::memory_order_acquire), std::memory_order_release);
-    if (!live) g_creationLive.store(false, std::memory_order_release);
+    if (!live) g_creationLive.store(false);
 }
 }  // namespace detail
 
