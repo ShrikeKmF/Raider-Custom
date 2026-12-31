@@ -1,0 +1,435 @@
+#include "hook/registry.h"
+#include "hook/hooks.h"
+#include "capture/cb_pool.h"
+#include "capture/draw_meta.h"
+#include "probe/shader_registry.h"
+#include "probe/shader_table.h"
+#include "core/log.h"
+#include <d3d11.h>
+#include <cstring>
+#include <mutex>
+#include <unordered_map>
+
+namespace rtg::hook {
+
+namespace detail {
+void resourceDestroyed(void* resource);   // hooks.cpp: tells listeners
+}
+
+namespace {
+// {6B0B7F2E-5C55-4B5C-9E0D-3A1E7B52A9C4}: private-data slot holding our destroy notifier.
+const GUID kNotifierGuid = {0x6b0b7f2e, 0x5c55, 0x4b5c, {0x9e, 0x0d, 0x3a, 0x1e, 0x7b, 0x52, 0xa9, 0xc4}};
+
+// Lifetime tracking without hooking Release (which every COM call in the process would pay for):
+// D3D11 releases an object's private data when the object is really destroyed, so a small COM object
+// stored as private data gets its last Release exactly then.
+class DestroyNotifier final : public IUnknown {
+public:
+    explicit DestroyNotifier(void* resource) : resource_(resource) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+        if (!out) return E_POINTER;
+        if (riid == __uuidof(IUnknown)) {
+            *out = this;
+            AddRef();
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return refs_.fetch_add(1, std::memory_order_relaxed) + 1; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG left = refs_.fetch_sub(1, std::memory_order_acq_rel) - 1;
+        if (left == 0) {
+            void* resource = resource_;
+            delete this;
+            if (ResourceRecord* rec = registry().resources.find(resource)) {
+                rec->alive.store(false, std::memory_order_release);
+                rec->lock.lock();
+                rec->shadow.reset();
+                rec->snapshot.reset();
+                rec->version = rec->snapshotVersion = 0;
+                rec->lock.unlock();
+            }
+            detail::resourceDestroyed(resource);
+        }
+        return left;
+    }
+
+private:
+    virtual ~DestroyNotifier() = default;
+    void* resource_;
+    std::atomic<ULONG> refs_{1};
+};
+
+void attachNotifier(ID3D11Resource* resource) {
+    DestroyNotifier* n = new (std::nothrow) DestroyNotifier(resource);
+    if (!n) return;
+    resource->SetPrivateDataInterface(kNotifierGuid, n);
+    n->Release();   // the resource now holds the only reference
+}
+
+// Resets a record for a new object at this address.
+void resetRecord(ResourceRecord& r, void* resource, uint8_t kind) {
+    r.lock.lock();
+    r.resource = resource;
+    r.kind = kind;
+    r.constantBuffer = false;
+    r.backBuffer = false;
+    r.contentKey.store(0, std::memory_order_relaxed);
+    r.width = r.height = r.depth = r.mips = r.format = 0;
+    r.samples = 1;
+    r.bindFlags = r.usage = r.cpuAccess = 0;
+    r.shadow.reset();
+    r.snapshot.reset();
+    r.version = r.snapshotVersion = 0;
+    r.lock.unlock();
+}
+
+struct LayoutStore {
+    std::mutex lock;
+    std::unordered_map<Hash64, uint32_t> idByHash;
+    std::vector<std::vector<InputElement>> layouts;   // index = id - 1
+};
+LayoutStore& layoutStore() {
+    static LayoutStore s;
+    return s;
+}
+
+struct StateStore {
+    std::mutex lock;
+    std::unordered_map<Hash64, uint32_t> idByHash;
+    std::vector<std::vector<uint8_t>> descs;   // index = id - 1
+};
+StateStore& stateStore() {
+    static StateStore s;
+    return s;
+}
+}  // namespace
+
+Registry& registry() {
+    static Registry* r = new Registry();   // never destroyed: hooks may run during process exit
+    return *r;
+}
+
+void ResourceRecord::writeShadow(const void* data, uint32_t size) {
+    lock.lock();
+    if (shadow) {
+        memcpy(shadow.get(), data, size < width ? size : width);
+        ++version;
+    }
+    lock.unlock();
+}
+
+void ResourceRecord::adopt(const std::shared_ptr<const std::vector<uint8_t>>& contents) {
+    lock.lock();
+    if (shadow && contents) {
+        size_t n = contents->size() < width ? contents->size() : width;
+        memcpy(shadow.get(), contents->data(), n);
+        snapshot = contents;
+        snapshotVersion = ++version;
+    }
+    lock.unlock();
+}
+
+std::shared_ptr<const std::vector<uint8_t>> ResourceRecord::latest() {
+    std::shared_ptr<const std::vector<uint8_t>> result;
+    lock.lock();
+    bool stale = shadow && version != 0 && (!snapshot || snapshotVersion != version);
+    if (!stale) result = snapshot;
+    uint32_t size = width;
+    lock.unlock();
+    if (!stale) return result;
+
+    // Allocate outside the lock, then copy under it; if another upload slipped in between, the copy is simply newer.
+    auto fresh = capture::acquireCbVector(size);
+    lock.lock();
+    if (shadow && width == size) {
+        memcpy(fresh->data(), shadow.get(), size);
+        snapshot = fresh;
+        snapshotVersion = version;
+        result = snapshot;
+    }
+    lock.unlock();
+    return result;
+}
+
+uint32_t formatBytes(uint32_t f, bool* blockCompressed) {
+    if (blockCompressed) *blockCompressed = false;
+    auto block = [&](uint32_t bytes) {
+        if (blockCompressed) *blockCompressed = true;
+        return bytes;
+    };
+    if (f >= 1 && f <= 4) return 16;        // R32G32B32A32
+    if (f >= 5 && f <= 8) return 12;        // R32G32B32
+    if (f >= 9 && f <= 14) return 8;        // R16G16B16A16
+    if (f >= 15 && f <= 22) return 8;       // R32G32, R32G8X24
+    if (f >= 23 && f <= 47) return 4;       // R10G10B10A2, R11G11B10, R8G8B8A8, R16G16, R32, R24G8
+    if (f >= 48 && f <= 59) return 2;       // R8G8, R16
+    if (f >= 60 && f <= 65) return 1;       // R8, A8
+    if (f == 67 || f == 68 || f == 69) return 4;   // R9G9B9E5, R8G8_B8G8, G8R8_G8B8
+    if (f >= 70 && f <= 72) return block(8);    // BC1
+    if (f >= 73 && f <= 78) return block(16);   // BC2, BC3
+    if (f >= 79 && f <= 81) return block(8);    // BC4
+    if (f >= 82 && f <= 84) return block(16);   // BC5
+    if (f == 85 || f == 86) return 2;       // B5G6R5, B5G5R5A1
+    if (f >= 87 && f <= 93) return 4;       // B8G8R8A8, B8G8R8X8
+    if (f >= 94 && f <= 99) return block(16);   // BC6H, BC7
+    if (f == 115) return 2;                 // B4G4R4A4
+    return 0;
+}
+
+Hash64 hashTextureLevel(uint32_t format, const void* data, uint32_t rowPitch, uint32_t width, uint32_t height) {
+    bool blocks = false;
+    uint32_t unit = formatBytes(format, &blocks);
+    if (!unit || !data || !width || !height) return 0;
+    uint32_t rowBytes = blocks ? ((width + 3) / 4) * unit : width * unit;
+    uint32_t rows = blocks ? (height + 3) / 4 : height;
+    if (rowPitch < rowBytes) return 0;   // a pitch that cannot hold a row: do not guess how far the data goes
+    Hash64 seed = (static_cast<Hash64>(format) << 48) ^ (static_cast<Hash64>(width) << 24) ^ height;
+    const uint8_t* p = static_cast<const uint8_t*>(data);
+    if (rowPitch == rowBytes) return hash64(p, static_cast<size_t>(rowBytes) * rows, seed) | 1;
+    Hash64 h = seed;
+    for (uint32_t y = 0; y < rows; ++y) h = hash64(p + static_cast<size_t>(y) * rowPitch, rowBytes, h);
+    return h | 1;   // never 0: 0 means "no key"
+}
+
+ShaderRecord* registerShader(void* shader, const void* bytecode, size_t size, int stage) {
+    ShaderRecord* rec = registry().shaders.obtain(shader);
+    ShaderKey key = hash64(bytecode, size);
+    rec->key = key;
+    rec->stage = static_cast<uint8_t>(stage);
+    rec->cbMask.store(0x3FFF, std::memory_order_relaxed);
+    rec->srvMask.store(0xFFFF, std::memory_order_relaxed);
+    const ShaderInfo* info = shaderTable().find(key);
+    rec->role.store(info ? static_cast<uint8_t>(info->role) : uint8_t{0}, std::memory_order_relaxed);
+    rec->cameraFields.store(info && (info->field("viewProj") || (info->field("view") && info->field("proj"))), std::memory_order_relaxed);
+    probe::shaderCreated(rec, key, stage, bytecode, size);
+    return rec;
+}
+
+ResourceRecord* registerBuffer(ID3D11Resource* buffer, const void* descIn, const void* initIn) {
+    const auto& desc = *static_cast<const D3D11_BUFFER_DESC*>(descIn);
+    const auto* init = static_cast<const D3D11_SUBRESOURCE_DATA*>(initIn);
+    bool existed = false;
+    ResourceRecord* rec = registry().resources.obtain(buffer, &existed);
+    resetRecord(*rec, buffer, 0);
+    rec->width = desc.ByteWidth;
+    rec->bindFlags = desc.BindFlags;
+    rec->usage = desc.Usage;
+    rec->cpuAccess = desc.CPUAccessFlags;
+    rec->constantBuffer = (desc.BindFlags & D3D11_BIND_CONSTANT_BUFFER) != 0;
+    const void* data = init ? init->pSysMem : nullptr;
+    if (rec->constantBuffer) {
+        rec->lock.lock();
+        rec->shadow.reset(new (std::nothrow) uint8_t[desc.ByteWidth]);
+        if (rec->shadow && data) {
+            memcpy(rec->shadow.get(), data, desc.ByteWidth);
+            rec->version = 1;
+        }
+        rec->lock.unlock();
+    } else if (data && desc.Usage != D3D11_USAGE_DYNAMIC) {
+        rec->contentKey.store(hash64(data, desc.ByteWidth) | 1, std::memory_order_relaxed);
+    }
+    rec->alive.store(true, std::memory_order_release);
+    attachNotifier(buffer);
+    return rec;
+}
+
+ResourceRecord* registerTexture2D(ID3D11Resource* tex, const void* descIn, const void* initIn) {
+    const auto& desc = *static_cast<const D3D11_TEXTURE2D_DESC*>(descIn);
+    const auto* init = static_cast<const D3D11_SUBRESOURCE_DATA*>(initIn);
+    ResourceRecord* rec = registry().resources.obtain(tex);
+    resetRecord(*rec, tex, 1);
+    rec->width = desc.Width;
+    rec->height = desc.Height;
+    rec->depth = desc.ArraySize;
+    rec->mips = desc.MipLevels;
+    rec->format = desc.Format;
+    rec->samples = desc.SampleDesc.Count ? desc.SampleDesc.Count : 1;
+    rec->bindFlags = desc.BindFlags;
+    rec->usage = desc.Usage;
+    rec->cpuAccess = desc.CPUAccessFlags;
+    // The key is the top mip of the first slice: enough to tell textures apart, and a fraction of the bytes.
+    if (init && init->pSysMem && desc.Usage != D3D11_USAGE_DYNAMIC)
+        rec->contentKey.store(hashTextureLevel(desc.Format, init->pSysMem, init->SysMemPitch, desc.Width, desc.Height), std::memory_order_relaxed);
+    rec->alive.store(true, std::memory_order_release);
+    attachNotifier(tex);
+    return rec;
+}
+
+ResourceRecord* registerTexture3D(ID3D11Resource* tex, const void* descIn, const void*) {
+    const auto& desc = *static_cast<const D3D11_TEXTURE3D_DESC*>(descIn);
+    ResourceRecord* rec = registry().resources.obtain(tex);
+    resetRecord(*rec, tex, 2);
+    rec->width = desc.Width;
+    rec->height = desc.Height;
+    rec->depth = desc.Depth;
+    rec->mips = desc.MipLevels;
+    rec->format = desc.Format;
+    rec->bindFlags = desc.BindFlags;
+    rec->usage = desc.Usage;
+    rec->cpuAccess = desc.CPUAccessFlags;
+    rec->alive.store(true, std::memory_order_release);
+    attachNotifier(tex);
+    return rec;
+}
+
+ResourceRecord* resourceRecord(ID3D11Resource* resource) {
+    if (!resource) return nullptr;
+    if (ResourceRecord* rec = registry().resources.find(resource)) return rec;
+    // Created before the hooks went in (or by DXGI): ask the object what it is. No content key is possible.
+    D3D11_RESOURCE_DIMENSION dim = D3D11_RESOURCE_DIMENSION_UNKNOWN;
+    resource->GetType(&dim);
+    if (dim == D3D11_RESOURCE_DIMENSION_BUFFER) {
+        D3D11_BUFFER_DESC desc{};
+        static_cast<ID3D11Buffer*>(resource)->GetDesc(&desc);
+        return registerBuffer(resource, &desc, nullptr);
+    }
+    if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE2D) {
+        D3D11_TEXTURE2D_DESC desc{};
+        static_cast<ID3D11Texture2D*>(resource)->GetDesc(&desc);
+        return registerTexture2D(resource, &desc, nullptr);
+    }
+    if (dim == D3D11_RESOURCE_DIMENSION_TEXTURE3D) {
+        D3D11_TEXTURE3D_DESC desc{};
+        static_cast<ID3D11Texture3D*>(resource)->GetDesc(&desc);
+        return registerTexture3D(resource, &desc, nullptr);
+    }
+    return nullptr;
+}
+
+ViewRecord* registerView(void* view, ID3D11Resource* resource) {
+    ViewRecord* v = registry().views.obtain(view);
+    v->resource = resource;
+    v->rec = resourceRecord(resource);
+    return v;
+}
+
+ViewRecord* viewRecord(ID3D11View* view) {
+    if (!view) return nullptr;
+    if (ViewRecord* v = registry().views.find(view)) return v;
+    ID3D11Resource* resource = nullptr;
+    view->GetResource(&resource);
+    ViewRecord* v = registerView(view, resource);
+    if (resource) resource->Release();
+    return v;
+}
+
+void registerQuery(void* query, uint32_t type, bool predicate) {
+    QueryRecord* q = registry().queries.obtain(query);
+    q->type = type;
+    q->predicate = predicate;
+    q->tainted.store(false, std::memory_order_relaxed);
+    q->lastGood.store(0, std::memory_order_relaxed);
+}
+
+void registerLayout(void* layout, const void* elementsIn, uint32_t count) {
+    const auto* elements = static_cast<const D3D11_INPUT_ELEMENT_DESC*>(elementsIn);
+    std::vector<InputElement> parsed;
+    parsed.reserve(count);
+    uint32_t nextOffset[D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT] = {};
+    Hash64 h = count;
+    for (uint32_t i = 0; i < count; ++i) {
+        const D3D11_INPUT_ELEMENT_DESC& e = elements[i];
+        InputElement out;
+        out.semantic = e.SemanticName ? e.SemanticName : "";
+        out.semanticIndex = e.SemanticIndex;
+        out.format = e.Format;
+        out.slot = e.InputSlot < D3D11_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT ? e.InputSlot : 0;
+        out.offset = e.AlignedByteOffset == D3D11_APPEND_ALIGNED_ELEMENT ? ((nextOffset[out.slot] + 3) & ~3u) : e.AlignedByteOffset;
+        out.perInstance = e.InputSlotClass == D3D11_INPUT_PER_INSTANCE_DATA;
+        out.stepRate = e.InstanceDataStepRate;
+        nextOffset[out.slot] = out.offset + formatBytes(e.Format);
+        h = hash64(out.semantic.data(), out.semantic.size(), h);
+        const uint32_t fields[6] = {out.semanticIndex, out.format, out.slot, out.offset, out.perInstance ? 1u : 0u, out.stepRate};
+        h = hash64(fields, sizeof(fields), h);
+        parsed.push_back(std::move(out));
+    }
+    uint32_t id;
+    {
+        LayoutStore& store = layoutStore();
+        std::lock_guard<std::mutex> guard(store.lock);
+        auto it = store.idByHash.find(h);
+        if (it != store.idByHash.end()) {
+            id = it->second;
+        } else {
+            store.layouts.push_back(std::move(parsed));
+            id = static_cast<uint32_t>(store.layouts.size());
+            store.idByHash.emplace(h, id);
+        }
+    }
+    registry().layouts.obtain(layout)->id = id;
+}
+
+void registerState(void* state, int kind, const void* desc, size_t descSize) {
+    Hash64 h = hash64(desc, descSize, static_cast<Hash64>(kind) + 1);
+    uint32_t id;
+    {
+        StateStore& store = stateStore();
+        std::lock_guard<std::mutex> guard(store.lock);
+        auto it = store.idByHash.find(h);
+        if (it != store.idByHash.end()) {
+            id = it->second;
+        } else {
+            const uint8_t* bytes = static_cast<const uint8_t*>(desc);
+            store.descs.emplace_back(bytes, bytes + descSize);
+            id = static_cast<uint32_t>(store.descs.size());
+            store.idByHash.emplace(h, id);
+        }
+    }
+    registry().states.obtain(state)->id = id;
+}
+
+uint32_t idOf(const PtrMap<IdRecord>& map, const void* object) {
+    if (!object) return 0;
+    const IdRecord* r = map.find(object);
+    return r ? r->id : 0;
+}
+
+void markBackBuffer(ID3D11Resource* tex) {
+    if (!tex) return;
+    // Always re-read the size: DXGI makes back buffers without going through CreateTexture2D, and a
+    // resize can put a new one at an old address.
+    D3D11_TEXTURE2D_DESC desc{};
+    static_cast<ID3D11Texture2D*>(tex)->GetDesc(&desc);
+    ResourceRecord* rec = registry().resources.find(tex);
+    if (rec && rec->alive.load(std::memory_order_acquire) && rec->kind == 1) {
+        // Same living object: registering it again would replace its destroy notifier, which reports a destruction.
+        rec->width = desc.Width;
+        rec->height = desc.Height;
+        rec->format = desc.Format;
+        rec->samples = desc.SampleDesc.Count ? desc.SampleDesc.Count : 1;
+    } else {
+        rec = registerTexture2D(tex, &desc, nullptr);
+    }
+    rec->backBuffer = true;
+}
+
+void refreshShaderRoles() {
+    ShaderTable& table = shaderTable();
+    registry().shaders.forEach([&](const void*, ShaderRecord& rec) {
+        const ShaderInfo* info = table.find(rec.key);
+        rec.role.store(info ? static_cast<uint8_t>(info->role) : uint8_t{0}, std::memory_order_relaxed);
+        rec.cameraFields.store(info && (info->field("viewProj") || (info->field("view") && info->field("proj"))), std::memory_order_relaxed);
+    });
+}
+
+}  // namespace rtg::hook
+
+namespace rtg {
+bool inputLayout(uint32_t id, std::vector<InputElement>& out) {
+    auto& store = hook::layoutStore();
+    std::lock_guard<std::mutex> guard(store.lock);
+    if (id == 0 || id > store.layouts.size()) return false;
+    out = store.layouts[id - 1];
+    return true;
+}
+
+bool stateDesc(uint32_t id, void* out, size_t outSize) {
+    auto& store = hook::stateStore();
+    std::lock_guard<std::mutex> guard(store.lock);
+    if (id == 0 || id > store.descs.size() || store.descs[id - 1].size() != outSize || !out) return false;
+    memcpy(out, store.descs[id - 1].data(), outSize);
+    return true;
+}
+}  // namespace rtg

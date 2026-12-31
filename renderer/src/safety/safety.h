@@ -13,4 +13,24 @@ void trip(OffReason r, const char* detail);   // any module calls this on failur
 bool active();                                  // false = act as if not installed
 // Crash marker: written when cut-over starts, removed on clean exit. Found at next load = restore player settings.
 bool crashedLastTime();
+
+// --- Added by the safety owner ---
+// What supported_versions.txt (next to the DLL) allows for this arma3_x64.exe:
+//   Off        version not listed: nothing is hooked
+//   ProbeOnly  listed with "probe": hooks measure and record, nothing Arma draws is changed
+//   Full       listed with "full"
+enum class Level { Off, ProbeOnly, Full };
+Level allowedLevel();
+std::string gameVersion();        // file version of the running exe, "a.b.c.d"; empty before checkAtLoad
+std::string detail();             // the detail text of the trip, for the log line and "status"
+bool battlEyePresent();           // BattlEye's client module is in this process right now
+// Folder for the crash marker (<profile>/rtg_renderer). Reads and clears a marker left by the last session.
+void setRootFolder(const wchar_t* folder);
+// Written when cut-over starts changing what Arma draws, removed when it stops or the game exits normally.
+void setCrashMarker(bool present);
+// Called once on every trip, on the thread that tripped (which may be inside a D3D11 hook): only signal.
+using Notifier = void (*)(OffReason reason, const char* detail);
+void setNotifier(Notifier fn);
+// For code on our own path: a failed HRESULT trips and returns false.
+bool checkHr(long hr, const char* what);
 }  // namespace rtg::safety

@@ -38,6 +38,11 @@ struct ShaderInfo {
     float coverage = 0;
     uint64_t seenFrames = 0;
     const CbField* field(const char* name) const;
+    // Matrix kinds the probe writes: "float3x4" (axes in rows, translation in the 4th column), "float4x4"
+    // (translation in the 4th row), "float4x4t" (translation in the 4th column), and "...[]" with count for arrays.
+    // Added by the probe owner: free text kept across load/save ("notes" in the JSON). The probe writes
+    // here what it could not put in a field: matrix layout, axis order, how sure a guess is.
+    std::string notes;
 };
 
 class ShaderTable {
@@ -50,7 +55,17 @@ public:
     std::vector<const ShaderInfo*> all() const;
     // Convenience used by renderer and capture: pass kind of a draw from its shaders (VS role, else PS role).
     PassKind roleOf(const ShaderBinding& b) const;
+    // Added by the probe owner.
+    // Entries are never freed and load() updates them in place, so a ShaderInfo* from find() stays valid
+    // for the session. Load before the renderer starts reading; a reload while it runs is not synchronised
+    // per field.
+    std::string gameVersion() const;
+    void setGameVersion(const std::string& v);
+    bool hasRole(PassKind kind) const;   // any shader marked with this role
 };
+// Names used in the JSON ("opaque", "ui", ...) and back; unknown text gives PassKind::Unknown.
+const char* passKindName(PassKind k);
+PassKind passKindFromName(const std::string& name);
 ShaderTable& shaderTable();
 
 }  // namespace rtg

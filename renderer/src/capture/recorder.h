@@ -1,0 +1,70 @@
+// The recorder: the hook listener that turns Arma's D3D11 calls into FrameSnapshots.
+#pragma once
+#include "capture/frame_data.h"
+
+struct ID3D11DeviceContext;
+
+namespace rtg::capture {
+
+enum class Mode {
+    Off,     // hooks track state only; no snapshots
+    Stats,   // draw counts per pass and timings (the probe); no DrawRecords
+    Full     // every draw recorded with its constant buffers (the renderer)
+};
+void setMode(Mode m);
+Mode mode();
+// In Stats mode, record every n-th frame in full and time its D3D11 calls (probe sampling). 0 = never.
+void setFullEvery(uint32_t n);
+
+void install();   // adds the recorder to the hooks; idempotent
+void remove();
+
+// Latest state from SQF (ext command "frame"); copied into the snapshot being written at Present.
+void setScriptState(const ScriptFrameState& s);
+// True when shader_table.json marks at least one shader as "ui": the first-interface-draw test then
+// uses roles only, and the structural guess is off.
+void setUiRolesKnown(bool known);
+
+// Called on Arma's render thread just before the first interface draw of the frame (or at Present if
+// the frame had no interface draw), with hooks bypassed. This is where the new image is composed in.
+using BeforeUiFn = void (*)(ID3D11DeviceContext* immediate, uint64_t frameNumber);
+void setBeforeUiCallback(BeforeUiFn fn);
+// Called on the immediate context's thread once per frame, before the first draw whose shaders have a
+// role in kindMask (bit n = PassKind n) runs, with hooks bypassed; a command list is executed as one piece,
+// so for a list the call comes before the whole list. Cut-over uses it to put the new image under the
+// passes Arma still draws. kindMask 0 = off.
+using BeforePassFn = void (*)(ID3D11DeviceContext* immediate, uint64_t frameNumber, PassKind next);
+void setBeforePassCallback(BeforePassFn fn, uint32_t kindMask);
+// Called on Arma's render thread right after a snapshot was published. Must only signal.
+using PublishedFn = void (*)(uint64_t frameNumber);
+void setPublishedCallback(PublishedFn fn);
+
+constexpr int kPassKinds = 15;
+struct FrameStats {
+    uint64_t frameNumber = 0;
+    bool full = false;                 // DrawRecords were made for this frame
+    bool timed = false;                // per-call timings below are valid
+    double frameMs = 0;                // Present to Present
+    uint32_t draws = 0;                // all draws in submission order (immediate + executed command lists)
+    uint32_t drawsDeferred = 0;        // of those, recorded on deferred contexts
+    uint32_t commandLists = 0;
+    uint32_t unrecordedDraws = 0;      // in command lists recorded before full recording was switched on; not in 'draws'
+    uint32_t passes = 0;
+    uint32_t dispatches = 0, clears = 0, bufferWrites = 0;
+    uint32_t drawsByKind[kPassKinds] = {};   // by the role of the draw's shaders; all Unknown until the table has roles
+    uint32_t drawsToBackBuffer = 0, fullScreenDraws = 0, depthOnlyDraws = 0;
+    uint32_t drawsUnknownShader = 0;   // a shader was bound that was created before the hooks went in
+    uint32_t skippedDraws = 0;         // cut-over
+    uint32_t uiFirstDraw = UINT32_MAX;
+    bool composed = false;             // the before-UI callback ran this frame
+    // Timed frames only. "d3d" = inside hooked calls including Arma's own D3D11 work; "hook" = our share of it.
+    double d3dMsImmediate = 0, d3dMsDeferred = 0, hookMsImmediate = 0, hookMsDeferred = 0;
+    uint32_t callsImmediate = 0, callsDeferred = 0, deferredContexts = 0;
+};
+FrameStats lastStats();
+uint64_t currentFrame();   // number of the frame being recorded
+// For listeners that run after the recorder, on the immediate context's thread only:
+bool currentFrameSampled();      // the frame being recorded is a probe sample (full records + call timing)
+uint32_t currentDrawOrdinal();   // draws of this frame so far, in submission order
+
+}  // namespace rtg::capture

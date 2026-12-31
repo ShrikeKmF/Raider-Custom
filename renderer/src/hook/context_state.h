@@ -1,0 +1,65 @@
+// Per-context data owned by the hooks. One per ID3D11DeviceContext address, reused in place.
+// Internal to hook/, capture/, probe/ and cutover/.
+#pragma once
+#include "hook/bound_state.h"
+#include <atomic>
+#include <memory>
+#include <vector>
+
+struct ID3D11DeviceContext;
+
+namespace rtg::capture { struct ContextCapture; }
+
+namespace rtg::hook {
+
+struct ActiveMap {
+    void* resource = nullptr;
+    ResourceRecord* rec = nullptr;
+    void* data = nullptr;
+    uint32_t subresource = 0;
+    bool answered = false;   // a listener answered the Map; the original was not called, so Unmap must not be either
+};
+
+// Counters are written by the thread using the context and read at Present by the immediate thread;
+// relaxed atomics make that defined without a lock prefix on the writes.
+struct ContextCounters {
+    std::atomic<int64_t> ticksTotal{0};    // inside hooked calls, QPC ticks (only on timed frames)
+    std::atomic<int64_t> ticksOriginal{0}; // of that, inside the original D3D11 function
+    std::atomic<uint32_t> calls{0}, draws{0}, dispatches{0}, clears{0}, writes{0};
+    template <class T, class V> static void add(std::atomic<T>& a, V v) { a.store(a.load(std::memory_order_relaxed) + static_cast<T>(v), std::memory_order_relaxed); }
+};
+
+struct ContextState {
+    BoundState bound;
+    ID3D11DeviceContext* context = nullptr;
+    std::atomic<bool> ours{false};          // belongs to Arma's device (not to an overlay or a device of ours)
+    bool deferred = false;
+    uint32_t drawIndex = 0;                 // draws issued on this context since Present (immediate) or since Finish (deferred)
+    ActiveMap maps[16];
+    uint32_t mapCount = 0;
+    ContextCounters counters;
+    // Deferred contexts: constant buffers uploaded in the list being recorded. Looked up before the
+    // record's own contents, and applied to the records when the list is executed.
+    std::vector<std::pair<ResourceRecord*, std::shared_ptr<const std::vector<uint8_t>>>> cbUploads;
+    QueryRecord* openQueries[4] = {};       // occlusion queries and predicates between Begin and End
+    std::unique_ptr<capture::ContextCapture, void (*)(capture::ContextCapture*)> capture{nullptr, nullptr};
+};
+
+namespace detail {
+// The context whose hooked call is being handled on this thread (set for the length of a listener callback).
+ContextState* currentContext();
+// Every context seen so far; fn runs under the registry lock, at Present only.
+void forEachContext(void (*fn)(ContextState&, void*), void* user);
+// Contents of a constant buffer as this context sees it now.
+std::shared_ptr<const std::vector<uint8_t>> constantBufferNow(ContextState& s, ResourceRecord* rec);
+// Per-call QPC timing on/off (probe, sampled frames). Costs four counter reads per hooked call while on.
+void setCallTiming(bool on);
+// Recording switched fully off: hooks still track state, but upload shadows and listeners for draws are skipped.
+void setRecording(bool on);
+// False makes every hook a plain jump to the original (safety::trip). True only has effect while installed.
+void setLive(bool live);
+// Called when D3D11 destroys a tracked resource.
+void resourceDestroyed(void* resource);
+}  // namespace detail
+
+}  // namespace rtg::hook

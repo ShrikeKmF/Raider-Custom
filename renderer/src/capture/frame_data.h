@@ -71,6 +71,10 @@ struct FrameSnapshot {
 };
 
 // Triple-buffered hand-off from Arma's render thread to our threads. Never blocks the producer.
+// One producer. beginWrite() hands out a recycled snapshot: everything is reset except 'draws', whose
+// elements from its last use are left in place so the recorder can overwrite them without touching the
+// heap; the producer sets the final draws.size() before endWrite(). Consumers only ever see finished frames.
+// latest() may be held as long as needed: a snapshot still referenced is never handed out again.
 class FrameExchange {
 public:
     FrameSnapshot& beginWrite();                  // producer

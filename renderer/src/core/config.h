@@ -18,4 +18,6 @@ Settings& settings();
 void loadSettings(const wchar_t* iniPath);
 void saveSettings(const wchar_t* iniPath);
 bool setSetting(const std::string& key, const std::string& value);   // from SQF; false if unknown key
+// Added by the core owner: the value as text ("0"/"1" for switches); false if unknown key.
+bool getSetting(const std::string& key, std::string& value);
 }  // namespace rtg

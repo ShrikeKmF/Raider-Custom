@@ -1,0 +1,12 @@
+# RTG renderer: Arma 3 versions this build may run on. Copy this file next to rtg_renderer_x64.dll.
+#
+# One line per version:   <file version of arma3_x64.exe>   <probe | full>
+#   probe  hooks measure and record only (package 2); nothing Arma draws is changed
+#   full   the new renderer and cut-over are allowed
+# A '*' at the end matches any ending ("2.20.*"). A version that is not listed keeps everything off.
+#
+# The exact version text is in rtg_renderer.log ("game version ...") and in the "status" reply.
+# A new game version starts as "probe"; it becomes "full" only after the probe has run on it and
+# shader_table_<version>.json has been checked against it.
+#
+# No version is listed yet: nothing has been tested against a real game.

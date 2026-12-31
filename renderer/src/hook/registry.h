@@ -1,0 +1,101 @@
+// What the hooks know about Arma's D3D11 objects, keyed by object address.
+// Lookups are lock-free (core/ptr_map.h). Records are filled when the object is created; an object
+// created before the hooks went in gets a record the first time it is bound, without a content key.
+#pragma once
+#include "core/types.h"
+#include "core/ptr_map.h"
+#include "capture/frame_data.h"
+#include <atomic>
+#include <memory>
+#include <vector>
+
+struct ID3D11Resource;
+struct ID3D11View;
+
+namespace rtg::hook {
+
+constexpr uint32_t kCbSlots = 14;     // D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT
+constexpr uint32_t kSrvSlots = 16;    // DrawRecord keeps t0..t15
+
+struct ShaderRecord {
+    ShaderKey key = 0;
+    uint8_t stage = 0;                         // 0 vs 1 ps 2 gs 3 hs 4 ds
+    std::atomic<uint8_t> role{0};              // PassKind from shader_table.json; refreshed when the table loads
+    std::atomic<uint16_t> cbMask{0x3FFF};      // constant-buffer slots the shader declares (all, until reflection has run)
+    std::atomic<uint32_t> srvMask{0xFFFF};     // texture slots the shader declares
+    std::atomic<bool> cameraFields{false};     // table names view/proj/viewProj fields for this shader
+};
+
+struct ResourceRecord {
+    void* resource = nullptr;
+    uint8_t kind = 0;                 // 0 buffer, 1 texture2D, 2 texture3D
+    bool constantBuffer = false;
+    bool backBuffer = false;
+    std::atomic<bool> alive{false};
+    std::atomic<Hash64> contentKey{0};
+    uint32_t width = 0;               // ByteWidth for buffers
+    uint32_t height = 0, depth = 0, mips = 0, format = 0, samples = 1;
+    uint32_t bindFlags = 0, usage = 0, cpuAccess = 0;
+
+    // Constant buffers: latest contents as uploaded through the immediate context.
+    // 'shadow' is rewritten on every upload (no allocation); the shared snapshot is made only when a
+    // recorded draw needs it, and reused by every draw until the next upload.
+    SpinLock lock;                    // deferred-context threads read while the immediate thread writes
+    std::unique_ptr<uint8_t[]> shadow;
+    uint32_t version = 0, snapshotVersion = 0;   // version 0 = contents never seen (created before the hooks, not yet uploaded)
+    std::shared_ptr<const std::vector<uint8_t>> snapshot;
+
+    void writeShadow(const void* data, uint32_t size);
+    void adopt(const std::shared_ptr<const std::vector<uint8_t>>& contents);   // a deferred upload reached the immediate context
+    std::shared_ptr<const std::vector<uint8_t>> latest();
+};
+
+struct ViewRecord {
+    void* resource = nullptr;
+    ResourceRecord* rec = nullptr;
+};
+
+struct QueryRecord {
+    uint32_t type = 0;                       // D3D11_QUERY
+    bool predicate = false;                  // made with CreatePredicate
+    std::atomic<bool> tainted{false};        // a draw was skipped inside its Begin/End: its answer is not Arma's any more
+    std::atomic<uint64_t> lastGood{0};       // last answer from an untainted run
+};
+
+struct IdRecord { uint32_t id = 0; };       // input layouts and state objects: dense id of their description
+
+struct Registry {
+    PtrMap<ShaderRecord> shaders{4096};
+    PtrMap<ResourceRecord> resources{16384};
+    PtrMap<ViewRecord> views{16384};
+    PtrMap<QueryRecord> queries{1024};
+    PtrMap<IdRecord> layouts{512};
+    PtrMap<IdRecord> states{512};
+};
+Registry& registry();
+
+// Creation-time entry points, called by the device hooks. 'desc' types are the D3D11 structs.
+ShaderRecord* registerShader(void* shader, const void* bytecode, size_t size, int stage);
+ResourceRecord* registerBuffer(ID3D11Resource* buffer, const void* desc, const void* init);
+ResourceRecord* registerTexture2D(ID3D11Resource* tex, const void* desc, const void* init);
+ResourceRecord* registerTexture3D(ID3D11Resource* tex, const void* desc, const void* init);
+ViewRecord* registerView(void* view, ID3D11Resource* resource);
+void registerQuery(void* query, uint32_t type, bool predicate);
+void registerLayout(void* layout, const void* elements, uint32_t count);
+void registerState(void* state, int kind /*0 blend 1 depth 2 raster*/, const void* desc, size_t descSize);
+
+// Bind-time lookups; the slow paths query the object once and make its record.
+ResourceRecord* resourceRecord(ID3D11Resource* resource);
+ViewRecord* viewRecord(ID3D11View* view);
+uint32_t idOf(const PtrMap<IdRecord>& map, const void* object);   // 0 = unknown or null
+
+void markBackBuffer(ID3D11Resource* tex);
+// Re-reads roles and camera fields from shaderTable() into every ShaderRecord. Call after the table changes.
+void refreshShaderRoles();
+// Bytes per pixel (or per 4x4 block when blockCompressed) of a DXGI format; 0 if not known here.
+uint32_t formatBytes(uint32_t dxgiFormat, bool* blockCompressed = nullptr);
+// Hash of one mip level as passed to CreateTexture2D / UpdateSubresource; 0 if the format's layout is not known.
+// Row padding is left out so the same pixels give the same key whatever pitch the caller used.
+Hash64 hashTextureLevel(uint32_t dxgiFormat, const void* data, uint32_t rowPitch, uint32_t width, uint32_t height);
+
+}  // namespace rtg::hook
