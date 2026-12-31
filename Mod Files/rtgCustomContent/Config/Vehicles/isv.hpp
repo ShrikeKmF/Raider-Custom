@@ -90,6 +90,9 @@ class rtg_isv_u : COS_M1301_ISVU_Olive_F
 {
     displayNameShort = "ISV-U";
     displayName = "ISV-U";
+    // Resupply crate in the back: networked uses, ACE interact "Resupply" (rtg_fnc_resupplyInit)
+    rtg_resupplyUses = 10;
+    rtg_resupplyTime = 20;
     editorSubcategory = "RTG_GROUND_ASSETS";
     author = "Shrike";
     scope = 2;

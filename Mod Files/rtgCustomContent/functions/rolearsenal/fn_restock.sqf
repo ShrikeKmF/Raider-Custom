@@ -10,9 +10,11 @@ if (_ref isEqualTo []) exitWith { hint "Take a role first - restock reloads your
 private _time = getNumber (RTGRA_cfg >> "restockTime");
 if (_time <= 0) then { _time = 50 };
 
+[player, true] call rtg_fnc_resupplyAnim;
 ["Resupplying...", _time, { true }, {
+	[player, false] call rtg_fnc_resupplyAnim;
 	private _kit = player getVariable ["RTGRA_kitRef", []];
 	if (_kit isEqualTo []) exitWith {};
 	player setUnitLoadout _kit;
 	["RESTOCK", "kit reloaded"] call RTGRA_fnc_log;
-}, {}] call CBA_fnc_progressBar;
+}, { [player, false] call rtg_fnc_resupplyAnim }] call CBA_fnc_progressBar;

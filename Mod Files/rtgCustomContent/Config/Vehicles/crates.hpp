@@ -52,6 +52,26 @@ class rtg_wheelsBox: Box_NATO_AmmoVeh_F
 	// Clear Backpacks
 	class TransportBackpacks {};
 };
+// RTG resupply crate: limited networked resupplies (ACE interact "Resupply"), carry/drag, loads in ACE cargo
+class Box_NATO_Ammo_F;
+class rtg_resupplyCrate: Box_NATO_Ammo_F
+{
+	displayName = "RTG Resupply Crate";
+	editorCategory = "Raider_Tactical";
+	scope = 2;
+	scopeCurator = 2;
+	dlc = "raiderTactical";
+	rtg_resupplyUses = 6;
+	rtg_resupplyTime = 20;
+	ace_cargo_size = 1;
+	ace_cargo_canLoad = 1;
+	ace_dragging_canDrag = 1;
+	ace_dragging_canCarry = 1;
+	class TransportWeapons {};
+	class TransportMagazines {};
+	class TransportItems {};
+	class TransportBackpacks {};
+};
 // RTG Arsenal Box: RTG Role Arsenal on ACE interact (see RoleArsenal/config.hpp), plus crate spawns
 class Box_NATO_Equip_F;
 class rtg_ArsenalBox: Box_NATO_Equip_F

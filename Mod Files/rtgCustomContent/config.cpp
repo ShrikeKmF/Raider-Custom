@@ -22,6 +22,7 @@ class CfgPatches {
                 "rtg_BasicSupply",
                 "rtg_wheelsBox",
                 "rtg_ArsenalBox",
+                "rtg_resupplyCrate",
                 "rtg_ghosthawk",
                 "rtg_ghosthawk_g",
                 "rtg_ghosthawk_dap",
@@ -113,12 +114,20 @@ class CfgFunctions {
     #include "\rtgCustomContent\Config\FIM92J\functions.hpp"
     class RTG {
         tag = "RTG";
+        class Resupply {
+            file = "rtgCustomContent\functions\resupply";
+            class resupply {};
+            class resupplyStep {};
+            class resupplyAnim {};
+            class takeSupply {};
+            class supplyUses {};
+            class resupplyInit {};
+        };
         class Functions {
             file = "rtgCustomContent\functions";
 
             class initPouch {};
             class useResupply {};
-            class finishResupply {};
             class checkPouchUses {};
             class unconIcon {};
             class createSupplyBox {};

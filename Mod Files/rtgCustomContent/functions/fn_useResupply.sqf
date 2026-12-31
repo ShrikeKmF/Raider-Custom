@@ -9,18 +9,14 @@ private _pouches = _giver getVariable ["RTG_PouchList", []];
 private _index = _pouches findIf {(_x select 1) > 0};
 if (_index < 0) exitWith { hint "No usable pouches left."; };
 
-private _uid = _pouches select _index select 0;
+// --- Take one use (the pouch list is the giver's own, public) ---
+private _entry = _pouches select _index;
+_entry set [1, (_entry select 1) - 1];
+if ((_entry select 1) <= 0) then {
+    _giver removeItem "RTG_Resupply_Pouch";
+    _pouches deleteAt _index;
+};
+_giver setVariable ["RTG_PouchList", _pouches, true];
 
-[
-    "Resupplying...",
-    2,
-    {},
-    {
-        params ["_args"];
-        _args params ["_giver", "_receiver", "_uid"];
-        [_giver, _receiver, _uid] remoteExecCall ["RTG_fnc_finishResupply", 2];
-    },
-    {},
-    [_giver, _receiver, _uid]
-] call CBA_fnc_progressBar;
- 
+// --- Incremental resupply with animation: cancelling early gives a partial resupply ---
+[_receiver, 12, ["Resupplying...", "Resupplying soldier..."] select (_mode == "target")] call rtg_fnc_resupply;

@@ -12,6 +12,10 @@ class Extended_PostInit_EventHandlers
     {
         clientInit = "call rtg_fnc_zenSupplyModules";
     };
+    class RTG_Resupply
+    {
+        clientInit = "call rtg_fnc_resupplyInit";
+    };
     class RTG_Uncon_Icon
     {
         init = "[] spawn { waitUntil {!isNull player}; [player] call rtg_fnc_unconIcon; };";
