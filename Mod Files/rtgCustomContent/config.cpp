@@ -60,6 +60,8 @@ class CfgPatches {
                 "rtg_rush_cmd_g",
                 "rtg_rush_aa",
                 "rtg_rush_aa_g",
+                "rtg_rush_apc",
+                "rtg_rush_apc_g",
                 "rtg_isv",
                 "rtg_isv_g",
                 "rtg_isv_hgc",
