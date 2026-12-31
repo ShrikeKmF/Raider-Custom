@@ -47,7 +47,7 @@ unchanged. If it fails, stay at level 1. Added here: the visibility test shows n
 
 ## When to start
 
-The licence condition in the plan is met if 13.0 confirms the permission. 13.0 can start now. 13.1 to 13.3
+The licence condition in the plan is met (13.0). 13.1 to 13.3
 can start once the probe has run (package 2), since they need its capture data to cross-check against.
 13.4 onwards waits for Gate 4, unless one of these sends it earlier:
 - **Gate 1 case 2:** after the 2 ms capture allowance, less than 25% of the 10 km frame time is saved, but drawing is at least 40% of the frame.
