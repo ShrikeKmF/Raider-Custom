@@ -38,7 +38,17 @@ class CfgPatches {
                 "rtg_isv_hgc5",
                 "rtg_isv_hgc5_g",
                 "rtg_isv_u",
-                "rtg_isv_u_g"
+                "rtg_isv_u_g",
+                "rtg_isv_ammo",
+                "rtg_isv_ammo_g",
+                "rtg_isv_repair",
+                "rtg_isv_repair_g",
+                "rtg_isv_fuel",
+                "rtg_isv_fuel_g",
+                "rtg_isv_laser",
+                "rtg_isv_laser_g",
+                "rtg_isv_mortar",
+                "rtg_isv_mortar_g"
             };
         weapons[] = {};
         magazines[] = {};
