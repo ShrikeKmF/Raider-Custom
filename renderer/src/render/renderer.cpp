@@ -26,6 +26,7 @@
 #include "cutover/policy.h"
 #include "d3d12/image_diff.h"
 #include "d3d12/interop.h"
+#include "d3d12/shell_internal.h"
 #include "d3d12/shell_util.h"
 #include "hook/hooks.h"
 #include "probe/shader_table.h"
@@ -447,13 +448,22 @@ bool Renderer::Impl::ensureTargets(const interop::TargetInfo& info) {
     gpu.retire(t.motion);
     gpu.retire(t.depth);
     gpu.retire(t.hiz);
-    if (t.depthSrv == kNone) {
-        t.depthSrv = gpu.allocSlot();
-        t.hizSrv = gpu.allocSlot();
+    // Fresh descriptor slots every time: frames still in flight read the old views through the old slots.
+    if (t.depthSrv != kNone) {
+        gpu.freeSlot(t.depthSrv);
+        gpu.freeSlot(t.hizSrv);
         for (uint32_t i = 0; i < 16; ++i) {
-            t.hizMipSrv[i] = gpu.allocSlot();
-            t.hizMipUav[i] = gpu.allocSlot();
+            gpu.freeSlot(t.hizMipSrv[i]);
+            gpu.freeSlot(t.hizMipUav[i]);
         }
+    }
+    t.depthSrv = gpu.allocSlot();
+    t.hizSrv = gpu.allocSlot();
+    for (uint32_t i = 0; i < 16; ++i) {
+        t.hizMipSrv[i] = gpu.allocSlot();
+        t.hizMipUav[i] = gpu.allocSlot();
+    }
+    if (!t.rtvHeap) {
         D3D12_DESCRIPTOR_HEAP_DESC hd = {};
         hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
         hd.NumDescriptors = 2;
@@ -463,6 +473,10 @@ bool Renderer::Impl::ensureTargets(const interop::TargetInfo& info) {
         if (FAILED(gpu.device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&t.rtvHeap))) ||
             FAILED(gpu.device->CreateDescriptorHeap(&dd, IID_PPV_ARGS(&t.dsvHeap)))) return false;
     }
+    // The shell's copy queue may still be reading the image it was last handed; those two stay alive
+    // until that queue has finished what it has.
+    if (t.color) interop::detail::retire(t.color);
+    smaa.dropOutput();
     t.color.Reset(); t.motion.Reset(); t.depth.Reset(); t.hiz.Reset();
     t.width = info.width;
     t.height = info.height;
@@ -531,7 +545,9 @@ bool Renderer::Impl::ensureTargets(const interop::TargetInfo& info) {
         uav.Texture2D.MipSlice = m;
         device->CreateUnorderedAccessView(t.hiz->GetResource(), nullptr, &uav, gpu.slotCpu(t.hizMipUav[m]));
     }
-    if (colorSrv == kNone) colorSrv = gpu.allocSlot();
+    // A fresh slot each time: frames still in flight read the old view through the old slot.
+    gpu.freeSlot(colorSrv);
+    colorSrv = gpu.allocSlot();
     device->CreateShaderResourceView(t.color->GetResource(), nullptr, gpu.slotCpu(colorSrv));
     if (psoFormat != t.format) {
         // Pipelines carry the colour format. The old ones may be in lists still running.
@@ -552,8 +568,9 @@ bool Renderer::Impl::computeCamera(const FrameSnapshot& frame, Camera& cam, Spac
     const float* v = frame.camera.view.m.data();
     float p[16];
     std::memcpy(p, frame.camera.proj.m.data(), sizeof(p));
-    for (float f : cam.viewProj) {
-        if (!std::isfinite(f)) return false;
+    // NaN passes every comparison below, so the inputs are checked first.
+    for (int i = 0; i < 16; ++i) {
+        if (!std::isfinite(v[i]) || !std::isfinite(p[i])) return false;
     }
     // Perspective only: w must come from view depth.
     const float wz = p[11];
@@ -566,17 +583,29 @@ bool Renderer::Impl::computeCamera(const FrameSnapshot& frame, Camera& cam, Spac
     cam.toArmaScale = 1.0f;
     cam.toArmaBias = 0.0f;
     if (fxLevel(Fx::ReversedDepth) > 0) {
-        // Arma's depth at a distance is a + b / distance. Ours becomes near / distance: 1 at Arma's near
-        // plane, 0 at infinity, which keeps float precision even at the map edge and needs no far plane.
-        // Both are linear in 1 / distance, so ours converts back exactly: arma = a + (b / near) * ours.
+        // Arma's depth at a distance is a + b / distance. Ours becomes alpha / distance + beta, 1 at
+        // Arma's near plane and 0 at Arma's far plane, which keeps float precision over the whole range.
+        // Both are linear in 1 / distance, so ours converts back exactly.
+        //
+        // Fair play: Arma's far plane follows the server's view distance, and it stays OUR far plane:
+        // nothing is drawn beyond what every other player sees. (Only if Arma's own projection has no
+        // far plane does ours have none.) Drawing past it needs a server-side opt-in, not a client setting.
         const float a = p[10] / wz, b = p[14] / (wz * sign);
         const float nearPlane = cam.armaReversedZ ? b / (1.0f - a) : -b / a;
+        const float farPlane = cam.armaReversedZ ? -b / a : b / (1.0f - a);
         if (std::isfinite(nearPlane) && nearPlane > 1e-4f && nearPlane < 100.0f) {
-            p[2] = p[6] = p[10] = 0.0f;
-            p[14] = nearPlane * std::fabs(wz);
+            float alpha = nearPlane, beta = 0.0f;
+            if (std::isfinite(farPlane) && farPlane > nearPlane * 2.0f) {
+                alpha = nearPlane * farPlane / (farPlane - nearPlane);
+                beta = -nearPlane / (farPlane - nearPlane);
+            }
+            p[2] = p[6] = 0.0f;
+            p[10] = beta * wz;
+            p[14] = alpha * std::fabs(wz);
             cam.reversedZ = true;
-            cam.toArmaScale = b / nearPlane;
-            cam.toArmaBias = a;
+            // 1 / distance = (ours - beta) / alpha, so arma = a + b * (ours - beta) / alpha.
+            cam.toArmaScale = b / alpha;
+            cam.toArmaBias = a - b * beta / alpha;
         }
     }
     if (cam.reversedZ != lastReversedZ) {
@@ -585,7 +614,11 @@ bool Renderer::Impl::computeCamera(const FrameSnapshot& frame, Camera& cam, Spac
         havePrev = false;
         targets.hizValid = false;
     }
-    mul44(v, p, cam.viewProj);    cam.projScale = 0.5f * static_cast<float>(targets.height) * std::fabs(p[5]);
+    mul44(v, p, cam.viewProj);
+    for (float f : cam.viewProj) {
+        if (!std::isfinite(f)) return false;
+    }
+    cam.projScale = 0.5f * static_cast<float>(targets.height) * std::fabs(p[5]);
     // Camera position: view = [R 0; T 1] with row vectors, so position = -T * transpose(R).
     for (int j = 0; j < 3; ++j) cam.position[j] = -(v[12] * v[j * 4 + 0] + v[13] * v[j * 4 + 1] + v[14] * v[j * 4 + 2]);
 
@@ -1129,7 +1162,10 @@ void Renderer::Impl::renderFrame(const FrameSnapshot& frame) {
     ctx.constants = constSlice.res->GetGPUVirtualAddress() + constSlice.offset;
     ctx.fc = &fc;
     ctx.reversed = cam.reversedZ;
-    ctx.smaa = draw && smaaAvailable && fxLevel(Fx::Smaa) > 0 && smaa.resize(gpu, targets.width, targets.height, targets.format);
+    // Only for an image that replaces Arma's whole frame. An image that goes under Arma's remaining
+    // passes has empty (background) pixels where Arma still draws; smoothing against those leaves halos.
+    ctx.smaa = draw && !plan.active && smaaAvailable && fxLevel(Fx::Smaa) > 0 &&
+               smaa.resize(gpu, targets.width, targets.height, targets.format);
     ctx.timerBase = static_cast<uint32_t>(serial % kFrameCount) * kTimersPerFrame;
     ctx.effects = &effects;
     ctx.staticCount = staticCount;

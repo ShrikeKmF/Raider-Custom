@@ -197,6 +197,8 @@ void Scene::shutdown() {
     landFailedFor_.reset();
     landModels_.clear();
     landBuilding_ = false;
+    landPage_.reset();
+    landIndexOffset_ = landIndexBytes_ = 0;
     finishedTextures_.clear();
     texturesToCopy_.clear();
     textureHold_.clear();
@@ -497,6 +499,7 @@ bool Scene::flush(ID3D12GraphicsCommandList* cmd) {
     bool ok = true;
     for (Table* t : {&models_, &lods_, &ranges_, &clusters_, &parts_, &materials_, &staticInstances_, &indices_}) ok = t->flush(cmd) && ok;
     for (auto& page : vertexPages_) ok = page->flush(cmd) && ok;
+    if (landPage_) ok = landPage_->flush(cmd) && ok;
 
     if (whiteNeedsUpload_ && ring_) {
         const UploadSlice s = ring_->alloc(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);

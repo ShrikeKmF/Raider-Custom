@@ -236,6 +236,14 @@ void Table::shutdown() {
     pending_.clear();
 }
 
+void Table::retire() {
+    if (buffer_.alloc) gpu_->retire(buffer_.alloc);
+    gpu_->freeSlot(srv_);
+    srv_ = kNone;
+    buffer_ = Buffer();
+    pending_.clear();
+}
+
 void Table::makeView() {
     // A new slot each time: lists already submitted may still read the old view.
     if (srv_ != kNone) gpu_->freeSlot(srv_);

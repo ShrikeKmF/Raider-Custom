@@ -504,9 +504,10 @@ std::string settingChanged(const std::string& key) {
 
 void forceSettings(const std::vector<std::pair<std::string, std::string>>& pairs) {
     std::lock_guard<std::mutex> guard(g_lock);
-    clearForcedSettings();
-    for (const auto& pair : pairs) {
-        if (forceSetting(pair.first, pair.second)) RTG_LOGI("runtime", "forced by the server for this session: %s = %s", pair.first.c_str(), pair.second.c_str());
+    const std::vector<bool> accepted = replaceForcedSettings(pairs);
+    for (size_t i = 0; i < pairs.size(); ++i) {
+        const auto& pair = pairs[i];
+        if (accepted[i]) RTG_LOGI("runtime", "forced by the server for this session: %s = %s", pair.first.c_str(), pair.second.c_str());
         else RTG_LOGW("runtime", "forced setting ignored (not on the list, or a value that is not allowed): %s = %s", pair.first.c_str(), pair.second.c_str());
     }
     if (pairs.empty()) RTG_LOGI("runtime", "forced settings cleared");

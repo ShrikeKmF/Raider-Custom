@@ -21,8 +21,8 @@ private _forcedFx = [];
     private _level = ["get", [_key + ".forced"]] call RTG_fnc_ext;
     if (parseNumber _level >= 0 && {_level != ""} && {_level select [0, 6] != "error:"}) then {_forcedFx pushBack _key};
 } forEach ((["get", ["fxKeys"]] call RTG_fnc_ext) splitString ",");
-// "preset" is accepted when it forced the fx keys, so it is not reported as refused then.
-private _refused = (_pairs apply {_x select 0}) - RTG_forcedKeys - _forcedFx - ([[], ["preset"]] select (count _forcedFx > 0));
+if (parseNumber (["get", ["preset.forced"]] call RTG_fnc_ext) >= 0 && {count _forcedFx > 0}) then {_forcedFx pushBack "preset"};
+private _refused = (_pairs apply {_x select 0}) - RTG_forcedKeys - _forcedFx;
 if (count _refused > 0) then {
     diag_log text format ["[RTG renderer] forced settings the DLL did not accept: %1", _refused joinString ", "];
 };

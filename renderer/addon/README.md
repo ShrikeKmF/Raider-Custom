@@ -86,7 +86,8 @@ lower, never higher.
 - A forced setting is marked "set by the server" on the client's settings page, only when the DLL
   accepted it; refused keys are written to the RPT. `enabled`, `newImage`, `cutOver` and `quality` are
   greyed out. A forced video setting offers only the levels up to the forced one, and is greyed out
-  when that leaves nothing to choose (forced off).
+  when that leaves nothing to choose (forced off). A forced preset marks the "Video preset" row
+  the same way and offers only the presets up to it.
 - **Missions with their own `CfgRemoteExec`.** The addon's config allows `RTG_fnc_forced` for remote
   execution, but a mission whose `description.ext` defines `CfgRemoteExec` replaces the addon's entry.
   Such a mission must add this itself, or the call never arrives:

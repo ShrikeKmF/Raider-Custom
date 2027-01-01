@@ -263,7 +263,9 @@ Video menu (stage 3.1):
 6. Server: `[[["fx.smaa", 0]]] remoteExec ["RTG_fnc_forced", 0, true];` greys that selector with "set by
    the server" on every client, an open page included; the others stay free. Forced to 1 instead: the
    row is marked but the player can still choose Off, never more than the forced level.
-7. `[[["preset", 0]]]` from the server: every video row is marked, each offering levels up to Low's.
+7. `[[["preset", 1]]]` from the server: the preset row is marked and offers Low, Medium and Custom only;
+   every video row is marked, each offering levels up to Medium's. With `[[["preset", 0]]]` the preset
+   row is greyed.
 8. `[[["fx.nothing", 1]]]` from the server: nothing is marked, no chat line, and the RPT has
    `forced settings the DLL did not accept: fx.nothing`.
 9. Remove a line from `fn_fxKeys.sqf`: the row is still there, labelled with the key's name.

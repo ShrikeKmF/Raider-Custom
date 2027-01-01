@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace rtg {
@@ -81,6 +82,7 @@ struct Values {
 Values g_saved;                          // the player's own choices; under g_lock
 struct Forced {
     int enabled = -1, cutOver = -1, newImage = -1, quality = -1;   // -1 = not forced
+    int preset = -1;   // the preset the server named, if it forced one (its levels are in fx)
     int fx[kFxCount];
     Forced() { for (int& level : fx) level = -1; }
 };
@@ -242,50 +244,83 @@ bool getSetting(const std::string& keyIn, std::string& value) {
         return true;
     }
     std::lock_guard<std::mutex> guard(g_lock);
-    if (key == "preset") { value = std::to_string(g_saved.preset); return true; }
+    if (key == "preset.forced") { value = std::to_string(g_forced.preset); return true; }
+    if (key == "preset") {
+        // The preset in effect: the forced one, else the player's; -1 when the levels in effect are not a preset's.
+        int preset = g_forced.preset >= 0 ? g_forced.preset : g_saved.preset;
+        for (int i = 0; i < kFxCount && preset >= 0; ++i)
+            if (fxInEffectLocked(i) != kFx[i].preset[preset]) preset = -1;
+        value = std::to_string(preset);
+        return true;
+    }
     if (const int i = fxIndex(key); i >= 0) { value = std::to_string(g_fxLevel[i].load(std::memory_order_relaxed)); return true; }
     if (const int i = fxIndex(key, ".forced"); i >= 0) { value = std::to_string(g_forced.fx[i]); return true; }
     if (const int i = fxIndex(key, ".max"); i >= 0) { value = std::to_string(g_forced.fx[i] >= 0 ? g_forced.fx[i] : kFx[i].highest); return true; }
     return false;
 }
 
-bool forceSetting(const std::string& keyIn, const std::string& valueIn) {
+namespace {
+// One forced pair into 'forced'. False: key or value not allowed, 'forced' unchanged.
+bool applyForce(Forced& forced, const std::string& keyIn, const std::string& valueIn) {
     const std::string key = trim(keyIn), value = trim(valueIn);
-    std::lock_guard<std::mutex> guard(g_lock);
     bool flag = false;
     int n = 0;
     if (key == "enabled") {
         if (!parseBool(value, flag) || flag) return false;   // off only: nobody else may switch the mod on for a player
-        g_forced.enabled = 0;
+        forced.enabled = 0;
     } else if (key == "cutOver") {
         if (!parseBool(value, flag)) return false;
-        g_forced.cutOver = flag ? 1 : 0;
+        forced.cutOver = flag ? 1 : 0;
     } else if (key == "newImage") {
         if (!parseBool(value, flag)) return false;
-        g_forced.newImage = flag ? 1 : 0;
-        runtimeFlags().newImage.store(flag);
+        forced.newImage = flag ? 1 : 0;
     } else if (key == "quality") {
         if (!parseInt(value, n) || n < 0 || n > 2) return false;
-        g_forced.quality = n;
+        forced.quality = n;
     } else if (key == "preset") {
         if (!parseInt(value, n) || n < 0 || n > 2) return false;
-        for (int i = 0; i < kFxCount; ++i) g_forced.fx[i] = kFx[i].preset[n];
+        forced.preset = n;
+        for (int i = 0; i < kFxCount; ++i) forced.fx[i] = kFx[i].preset[n];
     } else if (const int i = fxIndex(key); i >= 0) {
         if (!parseInt(value, n) || n < 0 || n > kFx[i].highest) return false;
-        g_forced.fx[i] = n;
+        forced.fx[i] = n;
     } else {
         return false;
     }
-    publishLocked();
     return true;
+}
+
+// Under g_lock: 'next' takes the place of everything forced so far, in one step.
+void replaceForcedLocked(const Forced& next) {
+    const bool hadNewImage = g_forced.newImage >= 0;
+    g_forced = next;
+    publishLocked();
+    if (next.newImage >= 0) runtimeFlags().newImage.store(next.newImage != 0);
+    else if (hadNewImage) runtimeFlags().newImage.store(g_saved.newImage);
+}
+}  // namespace
+
+bool forceSetting(const std::string& key, const std::string& value) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    Forced next = g_forced;
+    if (!applyForce(next, key, value)) return false;
+    replaceForcedLocked(next);
+    return true;
+}
+
+std::vector<bool> replaceForcedSettings(const std::vector<std::pair<std::string, std::string>>& pairs) {
+    std::vector<bool> accepted;
+    accepted.reserve(pairs.size());
+    Forced next;
+    for (const auto& pair : pairs) accepted.push_back(applyForce(next, pair.first, pair.second));
+    std::lock_guard<std::mutex> guard(g_lock);
+    replaceForcedLocked(next);
+    return accepted;
 }
 
 void clearForcedSettings() {
     std::lock_guard<std::mutex> guard(g_lock);
-    const bool hadNewImage = g_forced.newImage >= 0;
-    g_forced = Forced();
-    publishLocked();
-    if (hadNewImage) runtimeFlags().newImage.store(g_saved.newImage);
+    replaceForcedLocked(Forced());
 }
 
 void enforceForcedFlags() {

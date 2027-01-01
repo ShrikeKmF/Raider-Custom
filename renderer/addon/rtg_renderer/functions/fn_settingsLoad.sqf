@@ -11,6 +11,7 @@
     when the server's forced settings change. A key in RTG_forcedKeys is greyed out and marked "set by
     the server". A forced fx key is marked the same way but only offers the levels up to the forced one
     (the DLL treats a forced fx level as a ceiling), and is greyed when that leaves nothing to choose.
+    The preset row does the same from "preset.forced".
 */
 params ["_display"];
 
@@ -68,8 +69,10 @@ private _listChanged = {
     private _page = ctrlParent _control;
     if (_page getVariable ["RTG_reading", false]) exitWith {};
     private _key = _control getVariable "RTG_key";
-    // The last entry of the preset list is "Custom": it shows a state, it is not a value to send.
-    if (_key == "preset" && {_index > 2}) exitWith {};
+    // The preset list is rebuilt at every refresh, so an entry's value says which preset it is.
+    // "Custom" (-1) shows a state, it is not a value to send.
+    if (_key == "preset") then {_index = _control lbValue _index};
+    if (_index < 0) exitWith {};
     if (!(missionNamespace getVariable ["RTG_shutdownDone", false]) && {!(_key in RTG_forcedKeys)}) then {
         private _answer = ["set", [_key, _index toFixed 0]] call RTG_fnc_ext;
         if (_answer select [0, 6] == "error:") then {
@@ -152,13 +155,29 @@ _display setVariable ["RTG_refresh", {
                 _free = _max > 0;
             };
         };
+        if (_key == "preset") then {
+            // As for the fx rows: a forced preset is the ceiling, so only the presets up to it are on offer.
+            private _forcedAt = round parseNumber (["get", ["preset.forced"]] call RTG_fnc_ext);
+            private _max = [2, _forcedAt] select (_forcedAt >= 0);
+            lbClear _control;
+            {
+                if (_forEachIndex <= _max || {_forEachIndex == 3}) then {
+                    _control lbSetValue [_control lbAdd _x, [_forEachIndex, -1] select (_forEachIndex == 3)];
+                };
+            } forEach _names;
+            if (_forcedAt >= 0) then {
+                _note = "  (set by the server)";
+                _free = _max > 0;
+            };
+        };
         if (_forced) then {_note = "  (set by the server)"};
         if (_kind == "box") then {
             _control cbSetChecked (_value in ["1", "true"]);
         } else {
             private _index = if (_known) then {round parseNumber _value} else {-1};
-            // "preset" answers 0, 1, 2 for Low, Medium, High and -1 once a key was set by hand: Custom.
-            if (_key == "preset" && {!(_value in ["0", "1", "2"])}) then {_index = 3};
+            // "preset" answers the preset in effect, or -1 when the levels are no preset's: Custom, the last
+            // entry. A preset above the ceiling cannot be in effect, so its entry is always there.
+            if (_key == "preset" && {!(_value in ["0", "1", "2"])}) then {_index = lbSize _control - 1};
             _control lbSetCurSel _index;
         };
         _control ctrlEnable (_known && {_free});

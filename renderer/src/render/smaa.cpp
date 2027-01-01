@@ -1,5 +1,6 @@
 #include "render/smaa.h"
 #include "core/log.h"
+#include "d3d12/shell_internal.h"
 #include "d3d12/shell_util.h"
 
 // Lookup textures of the SMAA reference implementation (MIT, see third_party/smaa/LICENSE.txt).
@@ -81,8 +82,6 @@ bool Smaa::init(Gpu& gpu, ID3D12RootSignature* rootSig) {
     rtvSize_ = gpu.device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
     areaSrv_ = gpu.allocSlot();
     searchSrv_ = gpu.allocSlot();
-    edgesSrv_ = gpu.allocSlot();
-    weightsSrv_ = gpu.allocSlot();
     gpu.device->CreateShaderResourceView(area_->GetResource(), nullptr, gpu.slotCpu(areaSrv_));
     gpu.device->CreateShaderResourceView(search_->GetResource(), nullptr, gpu.slotCpu(searchSrv_));
     lookupsUploaded_ = false;
@@ -102,14 +101,24 @@ void Smaa::shutdown(Gpu& gpu) {
     ready_ = false;
 }
 
+void Smaa::dropOutput() {
+    if (output_) interop::detail::retire(output_);
+    output_.Reset();
+}
+
 bool Smaa::resize(Gpu& gpu, uint32_t width, uint32_t height, DXGI_FORMAT colorFormat) {
     if (!ready_) return false;
     if (output_ && width == width_ && height == height_ && colorFormat == blendFormat_) return true;
-    // The old ones may still be in use by frames in flight.
-    for (ComPtr<D3D12MA::Allocation>* t : {std::addressof(edges_), std::addressof(weights_), std::addressof(output_)}) {
+    // The old ones may still be in use by frames in flight, and so may their views: fresh slots.
+    dropOutput();
+    for (ComPtr<D3D12MA::Allocation>* t : {std::addressof(edges_), std::addressof(weights_)}) {
         if (*t) gpu.retire(*t);
         t->Reset();
     }
+    gpu.freeSlot(edgesSrv_);
+    gpu.freeSlot(weightsSrv_);
+    edgesSrv_ = gpu.allocSlot();
+    weightsSrv_ = gpu.allocSlot();
     const D3D12_RESOURCE_FLAGS target = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
     D3D12_CLEAR_VALUE clear = {};
     clear.Format = kEdgesFormat;

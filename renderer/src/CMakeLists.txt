@@ -76,6 +76,8 @@ foreach(src ${RTG_HLSL})
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/shaders
         COMMAND ${DXC} -T ${stage}_6_6 -E main -HV 2021 -O3 -Fo ${out} ${src}
         DEPENDS ${src} ${CMAKE_CURRENT_SOURCE_DIR}/shaders/common.hlsli
+            ${CMAKE_CURRENT_SOURCE_DIR}/shaders/smaa.hlsli
+            ${CMAKE_CURRENT_SOURCE_DIR}/shaders/third_party/smaa/SMAA.hlsl
         COMMENT "dxc ${name}")
     list(APPEND RTG_SHADER_OUTPUTS ${out})
 endforeach()

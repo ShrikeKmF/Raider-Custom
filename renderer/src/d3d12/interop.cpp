@@ -890,6 +890,7 @@ ComPtr<ID3D12Resource> publishedScene12() {
     return g->published >= 0 ? g->scene[g->published].tex12 : ComPtr<ID3D12Resource>();
 }
 void retire(ComPtr<IUnknown> object) {
+    if (!g) return;   // nothing is queued any more: releasing now is safe
     std::lock_guard<std::mutex> lock(g->lock);
     retireLocked(std::move(object), g->copyDoneValue.load());
 }

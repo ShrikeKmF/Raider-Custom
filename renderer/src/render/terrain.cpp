@@ -7,6 +7,9 @@
 //     camera, and where that terrain ends this land is already underneath it.
 //   - Every tile has a skirt hanging from its rim as deep as the tile is tall, which closes the cracks
 //     between neighbouring tiles drawn at different levels of detail.
+// Fair play: this land is clipped at the frame's far plane like everything else, and that plane is
+// Arma's own (the server's view distance), so no player sees land the others do not. Showing land
+// beyond it needs a server-side opt-in and must not become a client setting.
 // Colour: level 1 has no way to learn the map's satellite image (assets are never read from files), so
 // the land is one plain colour under the frame's lighting and fog. See docs/TESTING_B.md.
 #include "render/scene.h"
@@ -207,14 +210,19 @@ void Scene::prepareLandJob(Scene* self, std::shared_ptr<const TerrainInfo> terra
 void Scene::updateLandLocked() {
     const int level = fxLevel(Fx::TerrainToEdge);
     if (level <= 0) return;   // what is built stays; it is simply not drawn (see appendLand)
+    std::unique_ptr<PreparedLand> p;
     if (finishedLand_) {
-        std::unique_ptr<PreparedLand> p = std::move(finishedLand_);
+        p = std::move(finishedLand_);
         landBuilding_ = false;
-        if (p->why) {
+        if (p->terrain != mapDb().terrain()) {
+            p.reset();   // the map changed while this was being built: it is never put on the GPU
+        } else if (p->why) {
             RTG_LOGW("render", "land to the map edge not built: %s", p->why);
             landFailedFor_ = p->terrain;
             return;
         }
+    }
+    if (p) {
         auto page = std::make_unique<Table>();
         if (!page->init(*gpu_, 4, p->vertexBytes, true, L"rtg land vertices")) {
             RTG_LOGW("render", "land to the map edge not built: out of video memory");
@@ -223,7 +231,12 @@ void Scene::updateLandLocked() {
         }
         const uint64_t vertexOffset = page->append(p->vertexBytes);
         page->write(vertexOffset, p->upload.res(), 0, p->vertexBytes);
-        const uint64_t indexOffset = indices_.append(p->indexBytes);
+        // The index pool only grows, so the last map's range is used again when the new one fits in it.
+        if (p->indexBytes > landIndexBytes_) {
+            landIndexOffset_ = indices_.append(p->indexBytes);
+            landIndexBytes_ = p->indexBytes;
+        }
+        const uint64_t indexOffset = landIndexOffset_;
         indices_.write(indexOffset, p->upload.res(), p->vertexBytes, p->indexBytes);
 
         MaterialDesc land;
@@ -239,8 +252,7 @@ void Scene::updateLandLocked() {
         part.normal = {12, VfSnorm8x4};
         const uint32_t partIndex = parts_.count();
         parts_.writeData(*ring_, parts_.append(sizeof(GpuPart)), &part, sizeof(GpuPart));
-        vertexPages_.push_back(std::move(page));
-        vertexPageCapacity_.push_back(p->vertexBytes);   // full: no mesh is added to this page
+        landPage_ = std::move(page);
 
         const uint32_t indexBase = static_cast<uint32_t>(indexOffset / 4);
         const uint32_t clusterBase = clusters_.count();
@@ -278,12 +290,20 @@ void Scene::updateLandLocked() {
         return;
     }
     if (landBuilding_) return;
-    // A new map (or the first complete set of heights) starts a build. The mesh of a map left behind
-    // stays in video memory for the session, like every other mesh in this build.
+    // A new map (or the first complete set of heights) starts a build, and the land of the map left
+    // behind goes: its tiles are no longer drawn and its vertices are given back once no frame uses them.
     std::shared_ptr<const TerrainInfo> terrain = mapDb().terrain();
-    if (!terrain || terrain == landFor_ || terrain == landFailedFor_) return;
-    landModels_.clear();
-    landFor_.reset();
+    if (terrain == landFor_) return;
+    if (landFor_) {
+        landModels_.clear();
+        landFor_.reset();
+        if (landPage_) {
+            geometryBytes_ -= std::min(geometryBytes_, landPage_->bytes());
+            landPage_->retire();
+            landPage_.reset();
+        }
+    }
+    if (!terrain || terrain == landFailedFor_) return;
     landBuilding_ = true;
     const uint32_t targetSide = level >= 2 ? 1024u : 512u;
     Scene* self = this;

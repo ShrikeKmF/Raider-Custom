@@ -106,6 +106,8 @@ public:
     bool init(Gpu& gpu, uint32_t stride, uint64_t initialBytes, bool raw, const wchar_t* name,
               D3D12_RESOURCE_STATES restState = kReadState);
     void shutdown();
+    // Gives the buffer up while lists that read it may still be running.
+    void retire();
 
     uint64_t bytes() const { return used_; }
     uint32_t count() const { return static_cast<uint32_t>(used_ / stride_); }

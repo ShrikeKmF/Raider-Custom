@@ -2,6 +2,8 @@
 #pragma once
 #include <atomic>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace rtg {
 // The values in effect now: the player's saved choice, or the server's forced value while one is set.
@@ -38,7 +40,9 @@ constexpr int kFxCount = static_cast<int>(Fx::Count);
 int fxLevel(Fx fx);
 // Keys, all through set / get / force / settings.ini:
 //   fx.<name>          level, 0..highest ("get" gives the level in effect)
-//   preset             0 Low, 1 Medium, 2 High: sets every fx key to that preset's level; -1 once a key was set by hand
+//   preset             0 Low, 1 Medium, 2 High: sets every fx key to that preset's level. "get" gives the preset in
+//                      effect (the forced one while the server forces a preset), -1 if the levels in effect are no preset's
+//   preset.forced      ("get" only) the preset the server forces, -1 if none
 // "get" only:
 //   fx.<name>.max      the highest level the player can have now (the forced level while forced)
 //   fx.<name>.forced   the forced level, -1 if not forced
@@ -58,6 +62,9 @@ RuntimeFlags& runtimeFlags();
 // False: key or value not allowed, nothing changed.
 bool forceSetting(const std::string& key, const std::string& value);
 void clearForcedSettings();
+// The server's whole list at once: what was forced before goes and these take its place in one step,
+// so no thread ever sees the values of neither list. One flag per pair: accepted or not.
+std::vector<bool> replaceForcedSettings(const std::vector<std::pair<std::string, std::string>>& pairs);
 // Once a frame, on the render thread: a forced newImage keeps runtimeFlags().newImage at its value
 // whatever the one-key switch did.
 void enforceForcedFlags();

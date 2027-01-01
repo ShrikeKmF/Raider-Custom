@@ -14,6 +14,9 @@ public:
     // Work textures for this size; colorSrvFormat is the colour target's format.
     bool resize(Gpu& gpu, uint32_t width, uint32_t height, DXGI_FORMAT colorFormat);
     bool ready() const { return ready_ && output_; }
+    // The shared targets were remade: the output may still be read by the shell's copy queue, so it is
+    // handed to the shell to keep alive and a new one is made at the next resize().
+    void dropOutput();
 
     // 'color' must be in PIXEL_SHADER_RESOURCE with colorSrv pointing at it. Leaves output() in
     // COPY_SOURCE, which is also where it rests between frames.

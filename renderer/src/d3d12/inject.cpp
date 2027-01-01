@@ -44,7 +44,7 @@ cbuffer Params : register(b0) {
     float gFarDepth;     // the value our depth was cleared to: nothing was drawn there
     float gTransfer;     // 0 as is, 1 display-referred to linear, 2 linear to display-referred
     float2 gToArma;      // Arma's depth = ours * x + y
-    float2 gDepthLimits; // kept just inside Arma's far plane, so land beyond it is not lost to Arma's sky
+    float2 gDepthSlack;  // x: how far outside 0..1 a converted depth may land through rounding
     float2 gPad;
 };
 struct VsOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
@@ -60,7 +60,11 @@ PsOut psMain(VsOut i) {
     const float ours = gDepth.SampleLevel(gPoint, i.uv, 0);
     // Where we drew nothing, Arma's target keeps what it has (its sky comes later).
     if (ours == gFarDepth) discard;
-    o.depth = clamp(ours * gToArma.x + gToArma.y, gDepthLimits.x, gDepthLimits.y);
+    // Anything that converts to outside Arma's own depth range is beyond its near or far plane: Arma
+    // would not have drawn it, so neither do we (the far plane is the server's view distance).
+    const float arma = ours * gToArma.x + gToArma.y;
+    if (arma < -gDepthSlack.x || arma > 1.0 + gDepthSlack.x) discard;
+    o.depth = saturate(arma);
     float4 c = gColor.SampleLevel(gLinear, i.uv, 0);
     float3 x = max(c.rgb, 0);
     if (gTransfer == 1) c.rgb = lerp(x / 12.92, pow((x + 0.055) / 1.055, 2.4), step(0.04045, x));
@@ -70,7 +74,7 @@ PsOut psMain(VsOut i) {
 }
 )";
 
-struct Params { float farDepth, transfer, toArma[2], depthLimits[2], pad[2]; };
+struct Params { float farDepth, transfer, toArma[2], depthSlack[2], pad[2]; };
 
 // Our own objects on Arma's device; nothing of Arma's.
 struct Objects {
@@ -318,8 +322,7 @@ bool injectBody(ID3D11DeviceContext* ctx, uint64_t recordingFrame, PassKind next
     params.farDepth = source.reversedZ ? 0.0f : 1.0f;
     params.toArma[0] = source.depthScale;
     params.toArma[1] = source.depthBias;
-    params.depthLimits[0] = source.armaReversedZ ? 1e-7f : 0.0f;
-    params.depthLimits[1] = source.armaReversedZ ? 1.0f : 0.9999999f;
+    params.depthSlack[0] = 1e-5f;
     const bool sourceLinear = isSrgb(static_cast<DXGI_FORMAT>(source.colorFormat));   // the view decodes it when sampled
     const bool targetLinear = colorKind == 2;
     params.transfer = sourceLinear == targetLinear ? 0.0f : (targetLinear ? 1.0f : 2.0f);

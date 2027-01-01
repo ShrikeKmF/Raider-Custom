@@ -184,6 +184,8 @@ private:
     std::vector<uint32_t> landModels_;        // one model per tile
     uint32_t landMaterial_ = kNone;
     bool landBuilding_ = false;
+    std::unique_ptr<Table> landPage_;         // the land's vertices; given back on map change
+    uint64_t landIndexOffset_ = 0, landIndexBytes_ = 0;   // its range in the index pool, reused by the next map
 };
 
 }  // namespace rtg::render

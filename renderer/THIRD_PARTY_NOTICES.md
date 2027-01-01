@@ -144,8 +144,8 @@ D3D12Core.dll in the D3D12 folder is redistributed under the Microsoft DirectX 1
 
 ## SMAA (Enhanced Subpixel Morphological Antialiasing)
 
-The shader file `shaders/third_party/smaa/SMAA.hlsl` and the lookup tables `AreaTex.h` and `SearchTex.h`
-(`render/third_party/smaa/`), unchanged, from https://github.com/iryoku/smaa. Used by the `fx.smaa` setting.
+The shader file `src/shaders/third_party/smaa/SMAA.hlsl` and the lookup tables `AreaTex.h` and `SearchTex.h`
+(`src/render/third_party/smaa/`), unchanged, from https://github.com/iryoku/smaa. Used by the `fx.smaa` setting.
 
 ```
 Copyright (C) 2013 Jorge Jimenez (jorge@iryoku.com)
