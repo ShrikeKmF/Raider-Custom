@@ -58,7 +58,9 @@ public:
     // --- thread safe; called from jobs while the frame is built ---
     // Model made of one cached mesh, for captured draws. kNone when it cannot be drawn; 'loading'
     // says it will be once its data has arrived.
-    uint32_t modelForMesh(MeshKey mesh, ShaderKey vs, bool& loading);
+    // uvRows (8 floats, may be null): the draw's texture-coordinate rows; the first ones seen for a mesh are kept.
+    // secondUv: the rows are for the mesh's second texture coordinate, which is then the one drawn with.
+    uint32_t modelForMesh(MeshKey mesh, ShaderKey vs, bool& loading, const float* uvRows = nullptr, bool secondUv = false);
     uint32_t materialFor(const MaterialDesc& desc);
     // Index range of LOD 0 and the first cluster of a single-mesh model (captured effect draws).
     bool wholeMesh(uint32_t model, uint32_t& firstIndex, uint32_t& indexCount, uint32_t& firstCluster, float sphere[4]) const;
@@ -81,6 +83,7 @@ private:
         ShaderKey vs = 0;
         uint32_t partIndex = kNone;
         GpuPart part = {};
+        bool secondUv = false;                // draw with the second texture coordinate (set with the uv rows)
         std::vector<LodInfo> lods;
         float sphere[4] = {};
         uint32_t lod0FirstIndex = 0, lod0IndexCount = 0;

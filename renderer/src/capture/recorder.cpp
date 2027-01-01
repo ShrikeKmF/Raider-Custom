@@ -89,6 +89,7 @@ struct FrameState {
     Sink sink;
     ID3D11DeviceContext* immediate = nullptr;
     uint32_t drawsDeferred = 0, commandLists = 0, unrecorded = 0;
+    uint32_t instancedDraws = 0, instancedWithData = 0;   // recorded draws with a per-instance stream, and those whose bytes were had
     bool composed = false;
     bool passCallDone = false;       // the before-pass callback did its work this frame
     uint64_t passCallTried = 0;      // pass and role of the last attempt that was turned down
@@ -180,6 +181,22 @@ inline void fillRecord(DrawRecord& r, hook::ContextState& s, const Sink& sink, b
     r.indirect = d.indirect;
     if (!d.indexed) r.ib = BufferRange();
     r.screenCoverage = fullScreen ? 1.0f : 0.0f;   // only known for certain here; the probe measures the rest
+    // Per-instance data, for vertex shaders the table says take some from a vertex buffer.
+    const hook::ShaderRecord* vs = b.shader[0];
+    if (const uint32_t slot = vs ? vs->instanceSlot.load(std::memory_order_relaxed) : 0u; slot && !s.deferred && !d.indirect) {
+        const BufferRange& stream = r.vb[slot];
+        r.instanceSlot = static_cast<uint8_t>(slot);
+        r.instanceStride = stream.stride;
+        ++g_frame.instancedDraws;
+        hook::ResourceRecord* rec = hook::liveResource(reinterpret_cast<const void*>(stream.resourceId));
+        if (rec && rec->kind == 0 && stream.stride) {
+            // First use: its contents are kept from the next upload on. After that: a copy of this draw's range.
+            if (!rec->instanceStream.load(std::memory_order_relaxed)) rec->keepAsInstanceStream();
+            else r.instanceData = rec->copyRange(static_cast<uint64_t>(stream.offset) + static_cast<uint64_t>(d.startInstance) * stream.stride,
+                                                 static_cast<uint64_t>(d.instanceCount) * stream.stride);
+            if (r.instanceData) ++g_frame.instancedWithData;
+        }
+    }
     // Constant buffers, each as a shared snapshot of its contents now. For the renderer: only the ones the
     // shader table names a field in for the bound shaders (none while the table is empty). For a probe
     // sample: every slot the shaders declare, because the probe is what works out which ones matter.
@@ -250,8 +267,12 @@ public:
 
         const hook::ShaderRecord* vs = b.shader[0];
         const hook::ShaderRecord* ps = b.shader[1];
+        // As ShaderTable::roleOf: the vertex shader's role, unless it is shared and the pixel shader has one.
         uint8_t role = vs ? vs->role.load(std::memory_order_relaxed) : uint8_t{0};
-        if (!role && ps) role = ps->role.load(std::memory_order_relaxed);
+        if (ps && (!role || vs->shared.load(std::memory_order_relaxed))) {
+            const uint8_t fromPixel = ps->role.load(std::memory_order_relaxed);
+            if (fromPixel) role = fromPixel;
+        }
         if (role >= kPassKinds) role = 0;
         ++sink->byKind[role];
         if (pass.kind == PassKind::Unknown && role) pass.kind = static_cast<PassKind>(role);
@@ -486,6 +507,8 @@ private:
         st.depthOnlyDraws = sink.depthOnly;
         st.drawsUnknownShader = sink.unknownShader;
         st.skippedDraws = sink.skipped;
+        st.instancedDraws = g_frame.instancedDraws;
+        st.instancedDrawsWithData = g_frame.instancedWithData;
         st.uiFirstDraw = uiFirst;
         st.composed = g_frame.composed;
         LARGE_INTEGER now;
@@ -556,8 +579,11 @@ private:
             if (!field) return false;
             for (const CbSnapshot& cb : d.cbs) {
                 if (cb.stage != static_cast<uint32_t>(field->stage) || cb.slot != field->slot || !cb.data) continue;
-                if (static_cast<size_t>(field->offset) + 64 > cb.data->size()) return false;
-                memcpy(out.m.data(), cb.data->data() + field->offset, 64);
+                // "float3x4": three rows are there; what follows them in the buffer is not part of the matrix.
+                const size_t bytes = field->kind == "float3x4" ? 48 : 64;
+                if (static_cast<size_t>(field->offset) + bytes > cb.data->size()) return false;
+                out = float4x4();   // the 4th row stays 0 0 0 1 for a 3-row matrix
+                memcpy(out.m.data(), cb.data->data() + field->offset, bytes);
                 return true;
             }
             return false;
@@ -596,6 +622,7 @@ private:
         g_frame.passCallDone = false;
         g_frame.passCallTried = 0;
         g_frame.drawsDeferred = g_frame.commandLists = g_frame.unrecorded = 0;
+        g_frame.instancedDraws = g_frame.instancedWithData = 0;
         g_frame.sink.resetCounts();
         if (FrameBeginFn fn = g_frameBegin.load(std::memory_order_acquire)) fn(number);
         if (m == Mode::Off) return;

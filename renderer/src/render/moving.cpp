@@ -24,6 +24,24 @@ struct Chunk {
     uint32_t worldDraws = 0, taken = 0, covered = 0, loading = 0, notUnderstood = 0, kept = 0, onTop = 0;
 };
 
+// The bytes of a per-instance vertex stream as captured for this draw (instance 0 first).
+// Contract with capture/ (DrawRecord): 'instanceData' (shared_ptr to a byte vector holding
+// instanceCount * instanceStride bytes of vertex buffer slot 'instanceSlot', starting at the draw's first
+// instance), 'instanceStride' and 'instanceSlot'. Until the record has those members nothing is
+// captured, null comes back, and such draws stay Arma's.
+template <class Record>
+const uint8_t* capturedInstances(const Record& d, uint32_t slot, uint32_t& stride, size_t& size) {
+    if constexpr (requires { d.instanceData->data(); d.instanceStride; d.instanceSlot; }) {
+        if (!d.instanceData || d.instanceSlot != slot || d.instanceStride == 0) return nullptr;
+        stride = d.instanceStride;
+        size = d.instanceData->size();
+        return d.instanceData->data();
+    } else {
+        (void)d; (void)slot; (void)stride; (void)size;
+        return nullptr;
+    }
+}
+
 bool mainViewPass(PassKind k) {
     return k != PassKind::ShadowMap && k != PassKind::PiP && k != PassKind::Ui && k != PassKind::PostProcess &&
            k != PassKind::ReadbackOnly;
@@ -62,16 +80,38 @@ void decodeDraw(const FrameSnapshot& frame, const DrawRecord& d, Scene& scene, c
     const bool effectRole = role == PassKind::Transparent || role == PassKind::Particles;
     const ShaderInfo* vs = table.find(d.shaders.vs);
     const ShaderInfo* ps = table.find(d.shaders.ps);
-    const CbField* worldField = vs ? vs->field("world") : nullptr;
     const auto leave = [&] { effectRole ? ++out.kept : ++out.notUnderstood; };
     // Effects must be confirmed by a person in the table: a wrong guess there changes what smoke hides.
-    if (!vs || !ps || !worldField || !isMatrixKind(worldField->kind) || (effectRole && !(vs->confirmed && ps->confirmed))) {
+    if (!vs || !ps || (effectRole && !(vs->confirmed && ps->confirmed))) {
         leave();
         return;
     }
     const uint32_t instances = d.instanceCount ? d.instanceCount : 1;
-    const bool worldArray = worldField->kind.find("[]") != std::string::npos;
-    if (d.indirect || instances > kMaxInstancesPerDraw || (instances > 1 && (!worldArray || worldField->count < instances))) {
+    if (d.indirect || instances > kMaxInstancesPerDraw) {
+        leave();
+        return;
+    }
+    // Where the transform comes from: a per-instance vertex stream (in the space of a parent matrix
+    // from a constant buffer), or a world matrix, or an array of them, in a constant buffer.
+    InstanceStream stream;
+    const bool fromStream = instanceStreamOf(*vs, stream);
+    const CbField* worldField = vs->field(fromStream ? "instanceParent" : "world");
+    if (!worldField || !isMatrixKind(worldField->kind)) {
+        leave();
+        return;
+    }
+    const bool worldArray = !fromStream && worldField->kind.find("[]") != std::string::npos;
+    const uint8_t* streamBytes = nullptr;
+    size_t streamSize = 0;
+    uint32_t streamStride = 0;
+    Mat34 parent;
+    if (fromStream) {
+        streamBytes = capturedInstances(d, stream.slot, streamStride, streamSize);
+        if (!streamBytes || !readMat34(d, *worldField, 0, parent)) {
+            leave();
+            return;
+        }
+    } else if (instances > 1 && (!worldArray || worldField->count < instances)) {
         leave();
         return;
     }
@@ -81,7 +121,12 @@ void decodeDraw(const FrameSnapshot& frame, const DrawRecord& d, Scene& scene, c
         return;
     }
     bool loading = false;
-    const uint32_t model = scene.modelForMesh(meshKey, d.shaders.vs, loading);
+    float uvRows[8];
+    const bool haveUvRows = readUvRows(d, *vs, uvRows);
+    // "uvSet" says which stored coordinate the rows are for: below 0.5 the first, otherwise the second.
+    float uvSet = 0;
+    const bool second = haveUvRows && readVec(d, vs, "uvSet", &uvSet, 1) && !(uvSet < 0.5f);
+    const uint32_t model = scene.modelForMesh(meshKey, d.shaders.vs, loading, haveUvRows ? uvRows : nullptr, second);
     if (model == kNone) {
         if (loading) ++out.loading;
         else leave();
@@ -110,10 +155,20 @@ void decodeDraw(const FrameSnapshot& frame, const DrawRecord& d, Scene& scene, c
     if (!bonesField) bonesField = vs->field("bones");
     const VertexLayout layout = layoutFor(*vs);
     if (bonesField && isMatrixKind(bonesField->kind) && layout.boneIndices.format != VfNone) {
+        // A draw may use a run of the bone array that starts part-way in; its vertex indices count from there.
+        // "boneTextureRow" is handed over as n / 255: a row of 0 or more means the bones are in a
+        // vertex-shader texture, which is not captured, so the draw stays Arma's; negative means this array.
+        uint32_t firstInArray = 0;
+        float textureRow = 0;
+        if (!readBoneFirst(d, *vs, firstInArray) ||
+            (readVec(d, vs, "boneTextureRow", &textureRow, 1) && !(static_cast<int>(255.0f * textureRow) < 0))) {
+            leave();
+            return;
+        }
         boneFirst = static_cast<uint32_t>(out.bones.size());
-        const uint32_t n = std::min(bonesField->count, kMaxBones);
+        const uint32_t n = std::min(bonesField->count, firstInArray + kMaxBones);
         Mat34 bone;
-        for (uint32_t b = 0; b < n && readMat34(d, *bonesField, b, bone); ++b) out.bones.push_back(bone);
+        for (uint32_t b = firstInArray; b < n && readMat34(d, *bonesField, b, bone); ++b) out.bones.push_back(bone);
         boneCount = static_cast<uint32_t>(out.bones.size()) - boneFirst;
         if (boneCount == 0) {
             leave();
@@ -127,10 +182,14 @@ void decodeDraw(const FrameSnapshot& frame, const DrawRecord& d, Scene& scene, c
     const Hash64 trackKey = hash64(&trackData, sizeof(trackData));
     for (uint32_t i = 0; i < instances; ++i) {
         MovingItem item;
-        if (!readMat34(d, *worldField, worldArray ? i : 0, item.world)) {
+        Mat34 rows;
+        const bool placed = fromStream ? readInstanceRows(streamBytes, streamSize, streamStride, stream, i, rows)
+                                       : readMat34(d, *worldField, worldArray ? i : 0, item.world);
+        if (!placed) {
             leave();
             return;
         }
+        if (fromStream) item.world = mul(parent, rows);
         if (bonesAreWorld && boneCount) item.world = Mat34();
         // Arma also draws the nearby map objects; those we already draw from the map database.
         if (!effect && space.axesValid && boneCount == 0) {

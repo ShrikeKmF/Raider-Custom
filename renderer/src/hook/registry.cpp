@@ -129,6 +129,7 @@ void resetRecord(ResourceRecord& r, void* resource, uint8_t kind) {
     r.version = r.snapshotVersion = 0;
     r.lock.unlock();
     r.missed.store(false, std::memory_order_relaxed);
+    r.instanceStream.store(false, std::memory_order_relaxed);
 }
 
 std::atomic<uint64_t> g_madeAtBind{0};
@@ -143,6 +144,12 @@ void applyTable(ShaderRecord& rec, const ShaderInfo* info) {
             if (field.second.stage >= 0 && field.second.stage < 3 && field.second.slot < kCbSlots)
                 named |= 1ull << (16 * field.second.stage + field.second.slot);
     rec.tableCb.store(named, std::memory_order_relaxed);
+    uint32_t instanceSlot = 0;
+    if (info && info->stage == 0)
+        for (const auto& input : info->inputs)
+            if (input.second.slot >= 1 && input.second.slot < 4 && (!instanceSlot || input.second.slot < instanceSlot)) instanceSlot = input.second.slot;
+    rec.instanceSlot.store(static_cast<uint8_t>(instanceSlot), std::memory_order_relaxed);
+    rec.shared.store(info && info->shared, std::memory_order_relaxed);
 }
 
 struct LayoutStore {
@@ -179,6 +186,33 @@ void ResourceRecord::writeShadow(const void* data, uint32_t size) {
     }
     lock.unlock();
     missed.store(false, std::memory_order_relaxed);
+}
+
+void ResourceRecord::keepAsInstanceStream() {
+    if (kind != 0 || constantBuffer || !width || width > kMaxInstanceStreamBytes || usage == D3D11_USAGE_IMMUTABLE) return;
+    uint8_t* memory = static_cast<uint8_t*>(_aligned_malloc((static_cast<size_t>(width) + 63) & ~static_cast<size_t>(63), 64));
+    if (!memory) return;
+    lock.lock();
+    if (!shadow) {
+        shadow.reset(memory);
+        memory = nullptr;
+        version = snapshotVersion = 0;   // contents not seen yet
+    }
+    lock.unlock();
+    _aligned_free(memory);
+    missed.store(true, std::memory_order_relaxed);
+    instanceStream.store(true, std::memory_order_release);
+}
+
+std::shared_ptr<const std::vector<uint8_t>> ResourceRecord::copyRange(uint64_t offset, uint64_t size) {
+    if (!size || size > kMaxInstanceStreamBytes || missed.load(std::memory_order_relaxed)) return nullptr;
+    auto out = capture::acquireCbVector(static_cast<size_t>(size));
+    lock.lock();
+    const bool known = shadow && !mapped && version != 0 && offset + size <= width;
+    if (known) memcpy(out->data(), shadow.get() + offset, static_cast<size_t>(size));
+    lock.unlock();
+    if (!known) return nullptr;
+    return out;
 }
 
 void ResourceRecord::AlignedFree::operator()(uint8_t* p) const noexcept { _aligned_free(p); }

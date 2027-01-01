@@ -180,6 +180,18 @@ the renderer does not cover comes before the injection point.
 | PS `cb` | `baseColor`, `specular`, `alphaRef` | material constants |
 | any `cb` | `sunColor`, `ambient`, `ambientGround`, `fogColor`, `exposure` | light, taken from Arma when named |
 
+### Added for the first real table (game 2.22)
+
+- Input named `instanceWorld` in a vertex stream other than slot 0 (three float4 rows): per-instance
+  transforms. Needs cb `instanceParent` (matrix); world = parent x rows. Such draws are only taken
+  once the capture records the stream's bytes; until then they stay Arma's.
+- cb `uvTransform` (`float4[]`, count 2 or more): rows that turn a texture coordinate stored as whole
+  numbers (`R16G16_SINT`) into uv. Without it those meshes are drawn with no texture coordinates.
+- cb `uvSet` (float): below 0.5 the rows are for the first texture coordinate, otherwise the second.
+- cb `boneFirst` (`float`, or `float/255` when the shader is handed n / 255): first bone of the draw
+  in `bones`. cb `boneTextureRow` (float, n / 255): 0 or more = bones in a texture, the draw stays Arma's; negative = `bones`.
+- Normals and tangents stored as plain bytes (`R8G8B8A8_UINT`) are unpacked as v x 2 / 255 - 1.
+
 ## What is not done yet
 
 - Terrain from the height grid, mesh shaders, shadows, and eviction of geometry or textures from

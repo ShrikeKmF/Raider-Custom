@@ -68,6 +68,9 @@ struct FrameStats {
     uint32_t drawsToBackBuffer = 0, fullScreenDraws = 0, depthOnlyDraws = 0;
     uint32_t drawsUnknownShader = 0;   // a shader was bound that was created before the hooks went in
     uint32_t skippedDraws = 0;         // cut-over
+    // Recorded draws whose vertex shader takes per-instance data from a vertex buffer (per the table), and
+    // how many of them got that data in DrawRecord::instanceData.
+    uint32_t instancedDraws = 0, instancedDrawsWithData = 0;
     uint32_t uiFirstDraw = UINT32_MAX;
     bool composed = false;             // the before-UI callback ran this frame
     // Timed frames only. "d3d" = inside hooked calls including Arma's own D3D11 work; "hook" = our share of it.

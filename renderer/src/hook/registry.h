@@ -31,7 +31,13 @@ struct ShaderRecord {
     // Constant buffers the table names a field in for this shader: bit (16 * stage + slot), stage 0 vs 1 ps 2 gs.
     // These are the only ones copied per draw for the renderer; 0 while the table has no entry.
     std::atomic<uint64_t> tableCb{0};
+    // Vertex shaders: the vertex-buffer slot (1..3) the table names a per-instance input in, 0 if none.
+    std::atomic<uint8_t> instanceSlot{0};
+    // Vertex shaders the table marks "shared": the pixel shader's role is the draw's role when it has one.
+    std::atomic<bool> shared{false};
 };
+
+constexpr uint32_t kMaxInstanceStreamBytes = 256 * 1024;
 
 struct ResourceRecord {
     void* resource = nullptr;
@@ -64,6 +70,16 @@ struct ResourceRecord {
     // An upload went by while contents were not being kept (a probe frame that is not a sample): what is
     // held here is old, and latest() gives nothing until the next upload that is kept.
     std::atomic<bool> missed{false};
+
+    // Vertex buffers that held per-instance data for a recorded draw. From then on their contents are
+    // kept like a constant buffer's, in 'shadow': whole-buffer UpdateSubresource, and DISCARD maps on
+    // the immediate context (Arma writes into the shadow, Unmap copies the whole buffer on). Any other
+    // write (NO_OVERWRITE map, partial update, GPU copy, deferred context, a frame where nothing is
+    // kept) sets 'missed', and nothing is handed out until the next write that is seen whole.
+    std::atomic<bool> instanceStream{false};
+    void keepAsInstanceStream();      // no-op for buffers over kMaxInstanceStreamBytes
+    // Bytes [offset, offset + size) of the kept contents; null if they are not known to be current.
+    std::shared_ptr<const std::vector<uint8_t>> copyRange(uint64_t offset, uint64_t size);
 
     void writeShadow(const void* data, uint32_t size);
     void adopt(const std::shared_ptr<const std::vector<uint8_t>>& contents);   // a deferred upload reached the immediate context

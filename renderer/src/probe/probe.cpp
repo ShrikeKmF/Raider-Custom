@@ -385,7 +385,8 @@ public:
                     n += std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",,,,,,,,%llu", static_cast<unsigned long long>(st.cbBytesCopied));
             }
             if (n > 0 && n < static_cast<int>(sizeof(row)))
-                n += std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",%.3f,%u,%.3f", st.presentMs, st.extensionCalls, st.extensionMs);
+                n += std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",%.3f,%u,%.3f,%u,%u", st.presentMs, st.extensionCalls, st.extensionMs,
+                                   st.instancedDraws, st.instancedDrawsWithData);
             if (n > 0 && n < static_cast<int>(sizeof(row))) {
                 if (st.timed) n += std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",%.4f", st.timingMs);
                 else n += std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",");
@@ -542,7 +543,7 @@ void start(const std::wstring& rootFolder, const std::string& gameVersion) {
     std::string header = "frame,time_s,frame_ms,sampled,draws,draws_deferred,command_lists,passes,dispatches,clears,buffer_writes,"
                          "draws_to_backbuffer,fullscreen_draws,depth_only_draws,draws_unknown_shader";
     for (int k = 0; k < capture::kPassKinds; ++k) header += std::string(",draws_") + passKindName(static_cast<PassKind>(k));
-    header += ",ui_first_draw,d3d_ms_immediate,d3d_ms_deferred,hook_ms_immediate,hook_ms_deferred,calls_immediate,calls_deferred,deferred_contexts,cb_bytes_copied,present_ms,ext_calls,ext_ms,timing_ms_estimate";
+    header += ",ui_first_draw,d3d_ms_immediate,d3d_ms_deferred,hook_ms_immediate,hook_ms_deferred,calls_immediate,calls_deferred,deferred_contexts,cb_bytes_copied,present_ms,ext_calls,ext_ms,instanced_draws,instanced_with_data,timing_ms_estimate";
     for (int g = 0; g < capture::kCallGroups; ++g) header += std::string(",calls_") + capture::callGroupName(g) + ",hook_ms_" + capture::callGroupName(g);
     header += "\r\n";
     appendFile(s.framesPath, header);

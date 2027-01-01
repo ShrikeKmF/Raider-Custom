@@ -580,8 +580,9 @@ CTX_DETOUR(void, DispatchIndirect, ID3D11Buffer* args, UINT offset) {
 inline void bufferWritten(ContextState* s, ID3D11DeviceContext* c, ResourceRecord* rec, void* resource, const void* data) {
     ContextCounters::add(s->counters.writes, 1);
     if (!g_recording.load(std::memory_order_relaxed)) return;
-    if (rec->constantBuffer) {
-        if (!g_keepCb.load(std::memory_order_relaxed)) {
+    const bool instance = rec->instanceStream.load(std::memory_order_relaxed);
+    if (rec->constantBuffer || instance) {
+        if (!g_keepCb.load(std::memory_order_relaxed) || (instance && s->deferred)) {
             if (!rec->missed.load(std::memory_order_relaxed)) rec->missed.store(true, std::memory_order_relaxed);
         } else if (!s->deferred) {
             rec->writeShadow(data, rec->width);
@@ -594,6 +595,20 @@ inline void bufferWritten(ContextState* s, ID3D11DeviceContext* c, ResourceRecor
             ContextCounters::add(s->counters.cbBytes, rec->width);
         }
     }
+    const size_t size = rec->width;
+    fanOut(InterestBufferWrite, [&](Listener& l) { l.onBufferWrite(c, resource, data, size); });
+}
+
+// A write to an instance buffer that the hooks do not see the bytes of: what is held for it is old.
+inline void instanceStreamOverwritten(const void* resource) {
+    if (ResourceRecord* rec = liveResource(resource); rec && rec->instanceStream.load(std::memory_order_relaxed))
+        rec->missed.store(true, std::memory_order_relaxed);
+}
+
+// A write that is only passed to listeners: nothing of it is kept (the driver's memory is not read here).
+inline void bufferSeen(ContextState* s, ID3D11DeviceContext* c, ResourceRecord* rec, void* resource, const void* data) {
+    ContextCounters::add(s->counters.writes, 1);
+    if (!g_recording.load(std::memory_order_relaxed)) return;
     const size_t size = rec->width;
     fanOut(InterestBufferWrite, [&](Listener& l) { l.onBufferWrite(c, resource, data, size); });
 }
@@ -710,7 +725,8 @@ CTX_DETOUR(HRESULT, Map, ID3D11Resource* resource, UINT subresource, D3D11_MAP t
             ResourceRecord* rec = liveResource(resource);
             if (rec && rec->kind == 0) {
                 const bool listened = (g_listeners.load(std::memory_order_acquire)->anyInterest & InterestBufferWrite) != 0;
-                const bool keep = rec->constantBuffer && g_keepCb.load(std::memory_order_relaxed);
+                const bool instance = rec->instanceStream.load(std::memory_order_relaxed);
+                const bool keep = (rec->constantBuffer || (instance && !s->deferred)) && g_keepCb.load(std::memory_order_relaxed);
                 if (s->mapCount) dropStaleMap(s, resource, subresource);
                 if ((keep || listened) && s->mapCount < 16) {
                     // Only buffers someone will look at are remembered until Unmap.
@@ -718,7 +734,9 @@ CTX_DETOUR(HRESULT, Map, ID3D11Resource* resource, UINT subresource, D3D11_MAP t
                     m = ActiveMap();
                     m.resource = resource; m.rec = rec; m.data = mapped->pData;
                     if (keep) beginConstantBufferMap(s, m, rec, type, mapped);
-                } else if (rec->constantBuffer) {
+                    // An instance buffer written where we cannot see (not a DISCARD map): what is held is old.
+                    if (instance && !m.real) rec->missed.store(true, std::memory_order_relaxed);
+                } else if (rec->constantBuffer || instance) {
                     // Not kept: counted, and what is held for this buffer is marked old.
                     ContextCounters::add(s->counters.writes, 1);
                     if (!rec->missed.load(std::memory_order_relaxed)) rec->missed.store(true, std::memory_order_relaxed);
@@ -745,7 +763,8 @@ CTX_DETOUR(void, Unmap, ID3D11Resource* resource, UINT subresource) {
             }
             // Before the original Unmap: the driver's pointer is gone after it.
             if (found.real) RTG_GUARDED(endConstantBufferMap(s, c, found, resource));
-            else if (found.rec && found.data) RTG_GUARDED(bufferWritten(s, c, found.rec, resource, found.data));
+            else if (found.rec && found.data && found.rec->constantBuffer) RTG_GUARDED(bufferWritten(s, c, found.rec, resource, found.data));
+            else if (found.rec && found.data) RTG_GUARDED(bufferSeen(s, c, found.rec, resource, found.data));
             break;
         }
     }
@@ -772,6 +791,7 @@ CTX_DETOUR(void, UpdateSubresource, ID3D11Resource* resource, UINT subresource, 
             }
         }
     }
+    if (s && box) instanceStreamOverwritten(resource);   // a partial update
     scope.in(); CTX_ORIG(UpdateSubresource, resource, subresource, box, data, rowPitch, depthPitch); scope.out();
 }
 
@@ -968,14 +988,20 @@ CTX_DETOUR(HRESULT, GetData, ID3D11Asynchronous* async, void* data, UINT size, U
 CTX_DETOUR(void, CopyResource, ID3D11Resource* dst, ID3D11Resource* src) {
     ContextState* s = enter(c);
     CallScope scope(s);
-    if (s) fanOut(InterestCopy, [&](Listener& l) { l.onCopy(c, dst, src); });
+    if (s) {
+        instanceStreamOverwritten(dst);
+        fanOut(InterestCopy, [&](Listener& l) { l.onCopy(c, dst, src); });
+    }
     scope.in(); CTX_ORIG(CopyResource, dst, src); scope.out();
 }
 
 CTX_DETOUR(void, CopySubresourceRegion, ID3D11Resource* dst, UINT dstSub, UINT x, UINT y, UINT z, ID3D11Resource* src, UINT srcSub, const D3D11_BOX* box) {
     ContextState* s = enter(c);
     CallScope scope(s);
-    if (s) fanOut(InterestCopy, [&](Listener& l) { l.onCopy(c, dst, src); });
+    if (s) {
+        instanceStreamOverwritten(dst);
+        fanOut(InterestCopy, [&](Listener& l) { l.onCopy(c, dst, src); });
+    }
     scope.in(); CTX_ORIG(CopySubresourceRegion, dst, dstSub, x, y, z, src, srcSub, box); scope.out();
 }
 

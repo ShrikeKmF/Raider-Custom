@@ -48,6 +48,19 @@ uint32_t numberOf(const json::Value* v, uint32_t fallback = 0) {
 }
 }  // namespace
 
+const char* const kBlendNames[] = {"unknown", "opaque", "alphaTest", "alpha", "additive", "decal"};
+
+const char* blendModeName(BlendMode m) {
+    const size_t i = static_cast<size_t>(m);
+    return i < std::size(kBlendNames) ? kBlendNames[i] : kBlendNames[0];
+}
+
+BlendMode blendModeFromName(const std::string& name) {
+    for (size_t i = 0; i < std::size(kBlendNames); ++i)
+        if (name == kBlendNames[i]) return static_cast<BlendMode>(i);
+    return BlendMode::Unknown;
+}
+
 const char* passKindName(PassKind k) {
     const size_t i = static_cast<size_t>(k);
     return i < std::size(kKindNames) ? kKindNames[i] : kKindNames[0];
@@ -133,6 +146,8 @@ json::Value shaderInfoToJson(const ShaderInfo& info) {
     v.set("coverage", static_cast<double>(info.coverage));
     v.set("seenFrames", static_cast<unsigned long long>(info.seenFrames));
     if (!info.notes.empty()) v.set("notes", info.notes);
+    if (info.shared) v.set("shared", true);
+    if (info.blend != BlendMode::Unknown) v.set("blend", blendModeName(info.blend));
     return v;
 }
 
@@ -175,6 +190,10 @@ bool shaderInfoFromJson(const json::Value& v, ShaderInfo& info) {
     if (const json::Value* c = v.get("coverage")) info.coverage = static_cast<float>(c->asNumber());
     if (const json::Value* c = v.get("seenFrames")) info.seenFrames = static_cast<uint64_t>(c->asNumber());
     if (const json::Value* n = v.get("notes"); n && n->isString()) info.notes = n->asString();
+    const json::Value* shared = v.get("shared");
+    info.shared = shared && shared->asBool();
+    const json::Value* blend = v.get("blend");
+    info.blend = blend && blend->isString() ? blendModeFromName(blend->asString()) : BlendMode::Unknown;
     return true;
 }
 
@@ -263,9 +282,18 @@ std::vector<const ShaderInfo*> ShaderTable::all() const {
 
 PassKind ShaderTable::roleOf(const ShaderBinding& b) const {
     const ShaderInfo* vs = find(b.vs);
-    if (vs && vs->role != PassKind::Unknown) return vs->role;
     const ShaderInfo* ps = find(b.ps);
-    return ps ? ps->role : PassKind::Unknown;
+    const PassKind fromVertex = vs ? vs->role : PassKind::Unknown;
+    const PassKind fromPixel = ps ? ps->role : PassKind::Unknown;
+    if (fromPixel != PassKind::Unknown && (fromVertex == PassKind::Unknown || vs->shared)) return fromPixel;
+    return fromVertex;
+}
+
+BlendMode ShaderTable::blendOf(const ShaderBinding& b) const {
+    const ShaderInfo* ps = find(b.ps);
+    if (ps && ps->blend != BlendMode::Unknown) return ps->blend;
+    const ShaderInfo* vs = find(b.vs);
+    return vs ? vs->blend : BlendMode::Unknown;
 }
 
 std::string ShaderTable::gameVersion() const {

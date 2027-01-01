@@ -38,6 +38,14 @@ struct DrawRecord {
     uint32_t blendId = 0, depthId = 0, rasterId = 0;
     float screenCoverage = 0;      // 0..1, estimated from viewport and bounds when known
     bool indirect = false;
+    // Per-instance vertex data, only when the vertex shader's table entry has an input in a vertex-buffer
+    // slot of 1 or more: instanceCount * instanceStride bytes of that slot's buffer, starting at the
+    // draw's first instance (vb[instanceSlot].offset + startInstance * instanceStride). Null when the
+    // bytes were not seen going into the buffer (see ResourceRecord::instanceStream); instanceSlot and
+    // instanceStride are set all the same.
+    std::shared_ptr<const std::vector<uint8_t>> instanceData;
+    uint32_t instanceStride = 0;
+    uint8_t instanceSlot = 0;
 };
 
 struct PassRecord {

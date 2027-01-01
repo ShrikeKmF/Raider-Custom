@@ -448,7 +448,7 @@ void Scene::integrateLoadsLocked() {
         e.part.position = p.layout.position;
         e.part.normal = p.layout.normal;
         e.part.tangent = p.layout.tangent;
-        e.part.uv = p.layout.uv;
+        e.part.uv = e.secondUv ? p.layout.uv1 : p.layout.uv;
         e.part.boneIndices = p.layout.boneIndices;
         e.part.boneWeights = p.layout.boneWeights;
         parts_.writeData(*ring_, parts_.append(sizeof(GpuPart)), &e.part, sizeof(GpuPart));
@@ -588,11 +588,23 @@ void Scene::writeSoloModelLocked(const MeshEntry& e) {
     writeModelLocked(e.soloModel, e.sphere, levels, errors);
 }
 
-uint32_t Scene::modelForMesh(MeshKey mesh, ShaderKey vs, bool& loading) {
+uint32_t Scene::modelForMesh(MeshKey mesh, ShaderKey vs, bool& loading, const float* uvRows, bool secondUv) {
     loading = false;
     std::lock_guard<std::mutex> lock(mu_);
     MeshEntry* e = requestMeshLocked(mesh, vs);
     if (!e || e->state == MeshEntry::Failed) return kNone;
+    if (uvRows && !(e->part.flags & kPartUvRows)) {
+        // Part of how the mesh is stored (its coordinates are whole numbers), so one draw's rows serve all.
+        e->part.flags |= kPartUvRows;
+        std::memcpy(e->part.uvRow0, uvRows, 16);
+        std::memcpy(e->part.uvRow1, uvRows + 4, 16);
+        e->secondUv = secondUv;
+        if (e->partIndex != kNone && secondUv) {   // already on the GPU with the first coordinate
+            const ShaderInfo* info = shaderTable().find(e->vs);
+            if (info) e->part.uv = layoutFor(*info).uv1;
+        }
+        if (e->partIndex != kNone) parts_.writeData(*ring_, uint64_t(e->partIndex) * sizeof(GpuPart), &e->part, sizeof(GpuPart));
+    }
     if (e->state == MeshEntry::Loading) {
         loading = true;
         return kNone;

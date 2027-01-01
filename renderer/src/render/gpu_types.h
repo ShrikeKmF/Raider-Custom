@@ -37,7 +37,8 @@ constexpr uint32_t kMatNormalInAG = 4;     // normal map keeps X in alpha and Y 
 // Vertex attribute formats the vertex shader can decode (from DXGI formats in shader_table.json).
 enum VertexFormat : uint32_t {
     VfNone = 0, VfFloat1, VfFloat2, VfFloat3, VfFloat4, VfHalf2, VfHalf4, VfUnorm8x4, VfSnorm8x4, VfUint8x4,
-    VfSnorm16x2, VfSnorm16x4, VfUnorm16x2, VfUnorm16x4, VfUint16x4, VfUnorm10_2
+    VfSnorm16x2, VfSnorm16x4, VfUnorm16x2, VfUnorm16x4, VfUint16x4, VfUnorm10_2,
+    VfSint16x2                 // whole numbers; texture coordinates in this form need the part's uv rows
 };
 
 struct GpuInstance {            // 64 bytes
@@ -59,10 +60,12 @@ struct GpuCluster {             // 32 bytes
     uint32_t firstIndex, indexCount, part, pad;
 };
 struct GpuAttr { uint32_t offset, format; };
-struct GpuPart {                // 80 bytes
+constexpr uint32_t kPartUvRows = 1;   // uvRow0/1 turn the stored texture coordinate into uv
+struct GpuPart {                // 112 bytes
     uint32_t vbSrv, vertexOffset, stride, material;
     GpuAttr position, normal, tangent, uv, boneIndices, boneWeights;
     uint32_t flags, pad[3];
+    float uvRow0[4], uvRow1[4]; // u = dot((s, t, 1), row0.xyw), v = dot((s, t, 1), row1.xyw)
 };
 struct GpuMaterial {            // 64 bytes
     uint32_t family, flags, albedo, normal;
@@ -120,6 +123,6 @@ struct FrameConstants {
 // Sizes the shaders rely on (dxc reports the same for shaders/common.hlsli).
 static_assert(sizeof(FrameConstants) == 576, "FrameConstants must match common.hlsli");
 static_assert(sizeof(GpuInstance) == 64 && sizeof(GpuDynamic) == 64 && sizeof(GpuModel) == 32 && sizeof(GpuCluster) == 32, "see common.hlsli");
-static_assert(sizeof(GpuPart) == 80 && sizeof(GpuMaterial) == 64 && sizeof(GpuDrawArgs) == 24, "see common.hlsli");
+static_assert(sizeof(GpuPart) == 112 && sizeof(GpuMaterial) == 64 && sizeof(GpuDrawArgs) == 24, "see common.hlsli");
 
 }  // namespace rtg::render

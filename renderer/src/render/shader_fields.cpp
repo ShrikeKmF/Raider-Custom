@@ -98,6 +98,7 @@ VertexFormat vertexFormatFromDxgi(uint32_t f) {
         case DXGI_FORMAT_R8G8B8A8_SNORM: return VfSnorm8x4;
         case DXGI_FORMAT_R8G8B8A8_UINT: return VfUint8x4;
         case DXGI_FORMAT_R16G16_SNORM: return VfSnorm16x2;
+        case DXGI_FORMAT_R16G16_SINT: return VfSint16x2;
         case DXGI_FORMAT_R16G16B16A16_SNORM: return VfSnorm16x4;
         case DXGI_FORMAT_R16G16_UNORM: return VfUnorm16x2;
         case DXGI_FORMAT_R16G16B16A16_UNORM: return VfUnorm16x4;
@@ -118,6 +119,7 @@ VertexLayout layoutFor(const ShaderInfo& vs) {
         else if (name == "normal" || (in.semantic == "NORMAL" && first)) out.normal = attr;
         else if (name == "tangent" || (in.semantic == "TANGENT" && first)) out.tangent = attr;
         else if (name == "uv" || name == "uv0" || (in.semantic == "TEXCOORD" && first)) out.uv = attr;
+        else if (name == "uv1" || (in.semantic == "TEXCOORD" && in.semanticIndex == 1)) out.uv1 = attr;
         else if (name == "boneIndices" || (in.semantic == "BLENDINDICES" && first)) out.boneIndices = attr;
         else if (name == "boneWeights" || (in.semantic == "BLENDWEIGHT" && first)) out.boneWeights = attr;
     }
@@ -125,6 +127,47 @@ VertexLayout layoutFor(const ShaderInfo& vs) {
     // Packed integer positions would need a scale and offset we do not know, so only float positions count.
     out.valid = pf == VfFloat3 || pf == VfFloat4 || pf == VfHalf4;
     return out;
+}
+
+bool instanceStreamOf(const ShaderInfo& vs, InstanceStream& out) {
+    for (const auto& [name, in] : vs.inputs) {
+        if (name != "instanceWorld") continue;
+        // Three float4 rows, one after the other, in a per-instance vertex stream.
+        if (in.slot == 0 || in.slot >= 4 || in.format != DXGI_FORMAT_R32G32B32A32_FLOAT) return false;
+        out.slot = in.slot;
+        out.offset = in.offset;
+        return true;
+    }
+    return false;
+}
+
+bool readInstanceRows(const uint8_t* bytes, size_t size, uint32_t stride, const InstanceStream& stream, uint32_t instance, Mat34& out) {
+    const size_t begin = static_cast<size_t>(instance) * stride + stream.offset;
+    if (!bytes || stride < stream.offset + sizeof(out.m) || begin + sizeof(out.m) > size) return false;
+    std::memcpy(out.m, bytes + begin, sizeof(out.m));
+    for (float v : out.m) {
+        if (!std::isfinite(v)) return false;
+    }
+    return true;
+}
+
+bool readUvRows(const DrawRecord& d, const ShaderInfo& vs, float rows[8]) {
+    const CbField* f = vs.field("uvTransform");
+    return f && f->count >= 2 && f->kind.rfind("float4", 0) == 0 && !isMatrixKind(f->kind) && readFloats(d, *f, 0, 4, rows, 8);
+}
+
+bool readBoneFirst(const DrawRecord& d, const ShaderInfo& vs, uint32_t& first) {
+    first = 0;
+    const CbField* f = vs.field("boneFirst");
+    if (!f) return true;   // the table names no offset: bones start at the first entry
+    float v = 0;
+    if (!readFloats(d, *f, 0, 1, &v, 1) || !std::isfinite(v) || v < 0) return false;
+    // "float/255": the shader is handed n / 255. Plain "float": the index itself.
+    if (f->kind == "float/255") v *= 255.0f;
+    else if (f->kind != "float") return false;
+    if (v > 65535.0f) return false;
+    first = static_cast<uint32_t>(v + 0.5f);
+    return true;
 }
 
 MaterialFamily familyFromName(const std::string& name, bool& known) {

@@ -41,6 +41,8 @@
 #define VF_UNORM16X4 13u
 #define VF_UINT16X4 14u
 #define VF_UNORM10_2 15u
+#define VF_SINT16X2 16u
+#define PART_UV_ROWS 1u
 
 #define COUNTER_DRAWS 0u
 #define COUNTER_CANDIDATES0 6u
@@ -64,6 +66,7 @@ struct GpuPart {
     uint2 position, normal, tangent, uv, boneIndices, boneWeights;   // x byte offset, y VF_ format
     uint flags;
     uint3 pad;
+    float4 uvRow0, uvRow1;   // with PART_UV_ROWS: u = dot((s, t, 1), uvRow0.xyw), v likewise
 };
 struct GpuMaterial {
     uint family, flags, albedo, normal;
@@ -237,6 +240,7 @@ float4 fetchAttr(ByteAddressBuffer vb, uint address, uint format) {
         case VF_UNORM16X4: { const uint2 v = vb.Load2(address); return float4(v.x & 0xFFFF, v.x >> 16, v.y & 0xFFFF, v.y >> 16) / 65535.0; }
         case VF_UINT16X4: { const uint2 v = vb.Load2(address); return float4(v.x & 0xFFFF, v.x >> 16, v.y & 0xFFFF, v.y >> 16); }
         case VF_UNORM10_2: { const uint v = vb.Load(address); return float4(float3(v & 0x3FF, (v >> 10) & 0x3FF, (v >> 20) & 0x3FF) / 1023.0, (v >> 30) / 3.0); }
+        case VF_SINT16X2: { const int v = int(vb.Load(address)); return float4((v << 16) >> 16, v >> 16, 0, 1); }
         default: return float4(0, 0, 0, 1);
     }
 }
@@ -245,10 +249,15 @@ bool isUnorm(uint format) {
     return format == VF_UNORM8X4 || format == VF_UNORM16X2 || format == VF_UNORM16X4 || format == VF_UNORM10_2;
 }
 
-// Normals and tangents stored as unsigned values are taken to be packed as v * 0.5 + 0.5.
+// Normals and tangents stored as unsigned values are taken to be packed over the whole range:
+// v * 2 - 1 for normalised formats, v * 2 / 255 - 1 for plain bytes.
+float4 unpackVector(float4 raw, uint format) {
+    if (isUnorm(format)) return raw * 2.0 - 1.0;
+    if (format == VF_UINT8X4) return raw * (2.0 / 255.0) - 1.0;
+    return raw;
+}
 float3 fetchVector(ByteAddressBuffer vb, uint address, uint format) {
-    const float3 v = fetchAttr(vb, address, format).xyz;
-    return isUnorm(format) ? v * 2.0 - 1.0 : v;
+    return unpackVector(fetchAttr(vb, address, format), format).xyz;
 }
 
 // Blends up to four bone transforms. 'previous' reads last frame's bones for motion vectors.
@@ -292,7 +301,7 @@ VsOut worldVertex(uint vertexId) {
     float4 tangent = float4(1, 0, 0, 1);
     if (part.tangent.y != VF_NONE) {
         const float4 raw = fetchAttr(vb, address + part.tangent.x, part.tangent.y);
-        tangent = isUnorm(part.tangent.y) ? raw * 2.0 - 1.0 : raw;
+        tangent = unpackVector(raw, part.tangent.y);
     }
     float3 t = tangent.xyz;
     float3 prevP = p, prevN = n, prevT = t;
@@ -328,7 +337,12 @@ VsOut worldVertex(uint vertexId) {
     o.worldPos = worldPos;
     o.normal = xformDir(w0, w1, w2, n);
     o.tangent = float4(xformDir(w0, w1, w2, t), tangent.w);
-    o.uv = part.uv.y != VF_NONE ? fetchAttr(vb, address + part.uv.x, part.uv.y).xy : float2(0, 0);
+    o.uv = float2(0, 0);
+    if (part.uv.y != VF_NONE) {
+        const float3 st = float3(fetchAttr(vb, address + part.uv.x, part.uv.y).xy, 1.0);
+        if ((part.flags & PART_UV_ROWS) != 0) o.uv = float2(dot(st, part.uvRow0.xyw), dot(st, part.uvRow1.xyw));
+        else if (part.uv.y != VF_SINT16X2) o.uv = st.xy;   // whole-number coordinates mean nothing without their rows
+    }
     o.material = materialIndex;
     return o;
 }

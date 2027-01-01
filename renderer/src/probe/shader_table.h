@@ -26,6 +26,9 @@ namespace rtg {
 struct CbField { int stage = 0; uint32_t slot = 0, offset = 0, count = 1; std::string kind; };
 struct ShaderInputField { std::string semantic; uint32_t semanticIndex = 0, offset = 0, format = 0, slot = 0; };
 
+// How a draw's colour meets what is already in the target. Not visible in the shader itself.
+enum class BlendMode : uint8_t { Unknown, Opaque, AlphaTest, Alpha, Additive, Decal };
+
 struct ShaderInfo {
     ShaderKey key = 0;
     int stage = 0;                 // 0 vs 1 ps 2 gs 3 hs 4 ds
@@ -43,6 +46,11 @@ struct ShaderInfo {
     // Added by the probe owner: free text kept across load/save ("notes" in the JSON). The probe writes
     // here what it could not put in a field: matrix layout, axis order, how sure a guess is.
     std::string notes;
+    // "shared": true on a vertex shader that serves several kinds of object (the common object shader
+    // draws buildings and trees): the role of a draw is then the pixel shader's, when that has one.
+    bool shared = false;
+    // "blend": "opaque" | "alphaTest" | "alpha" | "additive" | "decal"; left out = unknown.
+    BlendMode blend = BlendMode::Unknown;
 };
 
 class ShaderTable {
@@ -53,8 +61,11 @@ public:
     ShaderInfo& upsert(ShaderKey k);      // probe only
     size_t size() const;
     std::vector<const ShaderInfo*> all() const;
-    // Convenience used by renderer and capture: pass kind of a draw from its shaders (VS role, else PS role).
+    // Role of a draw from its pair of shaders: the vertex shader's, except that the pixel shader's role
+    // wins when the vertex shader is marked shared or has none.
     PassKind roleOf(const ShaderBinding& b) const;
+    // Blend mode of the pair: the pixel shader's when it has one, else the vertex shader's.
+    BlendMode blendOf(const ShaderBinding& b) const;
     // Added by the probe owner.
     // Entries are never freed and load() updates them in place, so a ShaderInfo* from find() stays valid
     // for the session. Load before the renderer starts reading; a reload while it runs is not synchronised
@@ -64,6 +75,8 @@ public:
     bool hasRole(PassKind kind) const;   // any shader marked with this role
 };
 // Names used in the JSON ("opaque", "ui", ...) and back; unknown text gives PassKind::Unknown.
+const char* blendModeName(BlendMode m);
+BlendMode blendModeFromName(const std::string& name);
 const char* passKindName(PassKind k);
 PassKind passKindFromName(const std::string& name);
 ShaderTable& shaderTable();
