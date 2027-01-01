@@ -43,6 +43,8 @@ SamplerState gPoint : register(s1);
 cbuffer Params : register(b0) {
     float gFarDepth;     // the value our depth was cleared to: nothing was drawn there
     float gTransfer;     // 0 as is, 1 display-referred to linear, 2 linear to display-referred
+    float2 gToArma;      // Arma's depth = ours * x + y
+    float2 gDepthLimits; // kept just inside Arma's far plane, so land beyond it is not lost to Arma's sky
     float2 gPad;
 };
 struct VsOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
@@ -55,9 +57,10 @@ VsOut vsMain(uint id : SV_VertexID) {
 struct PsOut { float4 color : SV_Target0; float depth : SV_Depth; };
 PsOut psMain(VsOut i) {
     PsOut o;
-    o.depth = gDepth.SampleLevel(gPoint, i.uv, 0);
+    const float ours = gDepth.SampleLevel(gPoint, i.uv, 0);
     // Where we drew nothing, Arma's target keeps what it has (its sky comes later).
-    if (o.depth == gFarDepth) discard;
+    if (ours == gFarDepth) discard;
+    o.depth = clamp(ours * gToArma.x + gToArma.y, gDepthLimits.x, gDepthLimits.y);
     float4 c = gColor.SampleLevel(gLinear, i.uv, 0);
     float3 x = max(c.rgb, 0);
     if (gTransfer == 1) c.rgb = lerp(x / 12.92, pow((x + 0.055) / 1.055, 2.4), step(0.04045, x));
@@ -67,7 +70,7 @@ PsOut psMain(VsOut i) {
 }
 )";
 
-struct Params { float farDepth, transfer, pad[2]; };
+struct Params { float farDepth, transfer, toArma[2], depthLimits[2], pad[2]; };
 
 // Our own objects on Arma's device; nothing of Arma's.
 struct Objects {
@@ -313,6 +316,10 @@ bool injectBody(ID3D11DeviceContext* ctx, uint64_t recordingFrame, PassKind next
     }
     Params params = {};
     params.farDepth = source.reversedZ ? 0.0f : 1.0f;
+    params.toArma[0] = source.depthScale;
+    params.toArma[1] = source.depthBias;
+    params.depthLimits[0] = source.armaReversedZ ? 1e-7f : 0.0f;
+    params.depthLimits[1] = source.armaReversedZ ? 1.0f : 0.9999999f;
     const bool sourceLinear = isSrgb(static_cast<DXGI_FORMAT>(source.colorFormat));   // the view decodes it when sampled
     const bool targetLinear = colorKind == 2;
     params.transfer = sourceLinear == targetLinear ? 0.0f : (targetLinear ? 1.0f : 2.0f);
@@ -338,7 +345,7 @@ bool injectBody(ID3D11DeviceContext* ctx, uint64_t recordingFrame, PassKind next
     ctx->RSSetState(o.raster.Get());
     ctx->RSSetViewports(1, &viewport);
     ctx->OMSetBlendState(o.blend.Get(), noFactor, 0xFFFFFFFFu);
-    ctx->OMSetDepthStencilState(o.nearerOrEqual[source.reversedZ ? 1 : 0].Get(), 0);
+    ctx->OMSetDepthStencilState(o.nearerOrEqual[source.armaReversedZ ? 1 : 0].Get(), 0);
     ctx->PSSetShaderResources(0, 2, views);
     ctx->PSSetSamplers(0, 2, samplers);
     ctx->PSSetConstantBuffers(0, 1, buffers);

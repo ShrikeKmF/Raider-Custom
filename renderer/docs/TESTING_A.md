@@ -223,3 +223,20 @@ The log never holds an absolute path or the profile's name; `get logPath` answer
 
 With ReShade, the Steam overlay, OBS or MSI Afterburner running, repeat "start" and "alt-tab": these also
 hook Present, and the combination is untested.
+
+## Video options (`fx.*` keys and presets)
+
+None of this has run in the game. From the debug console, with the extension initialised:
+
+| Do | Expect |
+|---|---|
+| `"rtg_renderer" callExtension ["get", ["fxKeys"]]` | `smaa:1,reversedDepth:1,terrainToEdge:1` |
+| `set preset 0`, then `get fx.smaa`, `get fx.terrainToEdge` | `0`, `0` (Low); with preset 2 both `1` |
+| `set fx.smaa 1`, then `get preset` | `-1`; settings.ini now has `preset = -1` and one `fx.` line per key |
+| `set preset 1`, look at settings.ini | `preset = 1` and no `fx.` lines |
+| `force [["fx.smaa", 0]]`, then `set fx.smaa 1`, `get fx.smaa`, `get fx.smaa.max` | `0`, `0`: forced off cannot be raised |
+| `force [["fx.terrainToEdge", 1]]` with the key at 0, `get fx.terrainToEdge` | `1`: the forced level applies |
+| then `set fx.terrainToEdge 0`, `get fx.terrainToEdge` | `0`: lower than forced is allowed; sending the same force again keeps it at 0 |
+| `force [["preset", 0]]`, `get fx.smaa.forced` | `0` for every key at its Low level |
+| `force []`, `get fx.smaa` | the player's own level again; settings.ini never held a forced value |
+| `set enabled 0`, `get fx.smaa` | `0`: with the renderer off nothing of it is in effect, forced or not |

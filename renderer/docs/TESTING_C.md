@@ -251,6 +251,23 @@ Settings page:
    the values are still there after restarting the game.
 3. "Status" shows the JSON. The page shows the log path.
 
+Video menu (stage 3.1):
+1. The page fits on screen at every interface size. It has one row per key in `["get", ["fxKeys"]]`,
+   and "Renderer quality" is a separate row.
+2. Each selector changes the DLL's value: `["get", ["fx.smaa"]] call RTG_fnc_ext`.
+3. Choose Low, Medium, High in turn: every selector moves to the preset's level and `get preset`
+   answers 0, 1, 2. Change one selector: the preset shows Custom (`get preset` is -1).
+4. Values are still there after restarting the game.
+5. With "Renderer on" unticked the selectors show Off (the DLL reports the level in effect). Write down
+   whether that reads well, or whether the page should show the saved level instead.
+6. Server: `[[["fx.smaa", 0]]] remoteExec ["RTG_fnc_forced", 0, true];` greys that selector with "set by
+   the server" on every client, an open page included; the others stay free. Forced to 1 instead: the
+   row is marked but the player can still choose Off, never more than the forced level.
+7. `[[["preset", 0]]]` from the server: every video row is marked, each offering levels up to Low's.
+8. `[[["fx.nothing", 1]]]` from the server: nothing is marked, no chat line, and the RPT has
+   `forced settings the DLL did not accept: fx.nothing`.
+9. Remove a line from `fn_fxKeys.sqf`: the row is still there, labelled with the key's name.
+
 Main menu: start the game and stay in the main menu for a minute. The DLL log has no `init` and no
 hooks-installed line (the menu's background world has no mission display, so SQF never calls the DLL).
 

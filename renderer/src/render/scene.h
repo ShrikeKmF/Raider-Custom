@@ -16,6 +16,11 @@
 namespace rtg::render {
 
 // What a material is made from. Texture keys are content keys from the capture (0 = none).
+}  // namespace rtg::render
+namespace rtg { struct TerrainInfo; }
+namespace rtg::render {
+struct MovingFrame;
+
 struct MaterialDesc {
     ShaderKey ps = 0;
     MaterialFamily family = FamilyPlain;
@@ -60,6 +65,8 @@ public:
     // says it will be once its data has arrived.
     // uvRows (8 floats, may be null): the draw's texture-coordinate rows; the first ones seen for a mesh are kept.
     // secondUv: the rows are for the mesh's second texture coordinate, which is then the one drawn with.
+    // Adds the far land's tiles to the frame's instances (after motion tracking: they never move).
+    void appendLand(MovingFrame& frame) const;
     uint32_t modelForMesh(MeshKey mesh, ShaderKey vs, bool& loading, const float* uvRows = nullptr, bool secondUv = false);
     uint32_t materialFor(const MaterialDesc& desc);
     // Index range of LOD 0 and the first cluster of a single-mesh model (captured effect draws).
@@ -91,6 +98,19 @@ private:
         std::vector<uint32_t> staticModels;   // map models that contain this mesh
     };
     struct Prepared;                          // a mesh ready for the GPU (scene.cpp)
+    static constexpr uint32_t kLandLods = 4;  // strides 1, 2, 4, 8
+    struct PreparedLand {                     // the far land mesh ready for the GPU (terrain.cpp)
+        std::shared_ptr<const TerrainInfo> terrain;
+        Buffer upload;
+        uint64_t vertexBytes = 0, indexBytes = 0;
+        struct Tile {
+            float sphere[4];
+            uint32_t firstIndex[kLandLods], indexCount[kLandLods];
+            float error[kLandLods];
+        };
+        std::vector<Tile> tiles;
+        const char* why = nullptr;
+    };
     struct PreparedTexture;
     struct TextureEntry { uint32_t srv = kNone; };
     struct StaticModel {
@@ -117,6 +137,8 @@ private:
     void tryFinishStaticModelLocked(StaticModel& m);
     void buildStaticInstances(uint32_t first, uint32_t count, GpuInstance* out) const;
     static void prepareMeshJob(Scene* self, MeshKey key, ShaderKey vs);
+    static void prepareLandJob(Scene* self, std::shared_ptr<const TerrainInfo> terrain, uint32_t targetSide);
+    void updateLandLocked();
     static void prepareTextureJob(Scene* self, TextureKey key);
 
     Gpu* gpu_ = nullptr;
@@ -155,6 +177,13 @@ private:
     Table models_, lods_, ranges_, clusters_, parts_, materials_, staticInstances_, indices_;
     std::vector<std::unique_ptr<Table>> vertexPages_;
     std::vector<uint64_t> vertexPageCapacity_;
+
+    // Land to the map edge (fx.terrainToEdge, terrain.cpp).
+    std::unique_ptr<PreparedLand> finishedLand_;
+    std::shared_ptr<const TerrainInfo> landFor_, landFailedFor_;   // the heights the mesh was built from / could not be
+    std::vector<uint32_t> landModels_;        // one model per tile
+    uint32_t landMaterial_ = kNone;
+    bool landBuilding_ = false;
 };
 
 }  // namespace rtg::render

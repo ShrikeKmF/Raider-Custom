@@ -192,6 +192,45 @@ the renderer does not cover comes before the injection point.
   in `bones`. cb `boneTextureRow` (float, n / 255): 0 or more = bones in a texture, the draw stays Arma's; negative = `bones`.
 - Normals and tangents stored as plain bytes (`R8G8B8A8_UINT`) are unpacked as v x 2 / 255 - 1.
 
+## Stage 2.1: own reversed depth and SMAA (`fx.reversedDepth`, `fx.smaa`)
+
+Nothing here has run on a GPU yet. Each key is off at level 0; switch it with `set` and watch the log.
+
+1. **Reversed depth, far away.** Key off, stand on high ground looking at land 10 km away (with
+   `fx.terrainToEdge` on): note any flickering where surfaces meet. Key on: pass when the flicker is
+   gone and nothing near the camera has changed. The Gate 3 image difference between key off and on,
+   on a near scene, must stay under the limit.
+2. **Reversed depth under Arma's passes.** With cut-over injection on, repeat the injection depth test
+   (wall, smoke and water beyond it) with the key on and off. Pass: the same result both ways. Our
+   depth is turned back into Arma's own before it goes in; land beyond Arma's far plane is kept just
+   inside it. If Arma's sky then covers distant land, write that down: it needs probe data on how
+   Arma draws its sky.
+3. **SMAA, quality.** Fixed view with fences, wires and roof edges. Screenshot with the key off and
+   on. Pass: stair-steps on edges are smoothed, text and fine texture detail are not blurred.
+4. **SMAA, cost.** The 5 s report prints `finish x ms` in the GPU line. Cost = that figure with the
+   key on minus off, at 2560x1440 on the weakest PC. Pass: under 0.5 ms. Record all three PCs.
+5. **Fair play.** Re-run package 1's visibility test (soldier at range, through foliage) with SMAA on.
+   Pass: no more of the target is visible than in the original.
+
+## Stage 2.5: land to the map edge (`fx.terrainToEdge`)
+
+Level 1 or 2 (2 = finer grid). Needs the `terrain` heights in the map database; the log prints
+`land to the map edge: N x N tiles` when the mesh is ready (built once per map, in the background).
+
+1. **To the edge.** From a high point or an aircraft, look across the map with Arma's view distance
+   low. Pass: land continues to the map edge instead of ending at the view distance.
+2. **No gaps.** Fly low and fast across hills. Pass: no holes and no cracks between tiles, near or
+   far, and the far land never shows through the detailed ground near the camera. Where the detailed
+   terrain ends, a small step down to the far land is expected (the far land always sits at or below
+   the true ground); a hole is a failure.
+3. **Cost.** GPU and CPU ms from the 5 s report with the key on and off, and video memory: about
+   30 MB at level 1, 65 MB at level 2 for a 4096-sample map.
+4. **Fair play.** Land that Arma would have clipped is now visible: check with the server admin that
+   this is wanted, and force the key for everyone if it is. Objects on that land are not added.
+
+Known limits: the far land has one plain colour under the frame's light and fog, because level 1
+cannot learn the map's satellite image; far silhouettes sit slightly low; the sea is not drawn.
+
 ## What is not done yet
 
 - Terrain from the height grid, mesh shaders, shadows, and eviction of geometry or textures from

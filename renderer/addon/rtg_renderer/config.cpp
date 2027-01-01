@@ -36,6 +36,7 @@ class CfgFunctions
             class events {};
             class assetTrial {};
             class ovd {};
+            class fxKeys {};
             class settings {};
             class settingsLoad {};
             class status {};

@@ -96,7 +96,11 @@ struct SceneSubmit {
     uint64_t frame = 0;
     bool showBeforeUi = false;          // a full replacement for Arma's finished image
     bool showAtInjection = false;       // complete for everything Arma has stopped drawing; Arma draws the rest on top
-    bool reversedZ = false;             // depth direction of 'depth' (taken from Arma's projection)
+    bool reversedZ = false;             // depth direction of 'depth'
+    // Arma's own depth direction, and how 'depth' turns into Arma's: arma = depth * scale + bias.
+    // (With the renderer's own reversed depth the two differ; otherwise scale 1, bias 0, same direction.)
+    bool armaReversedZ = false;
+    float depthToArmaScale = 1.0f, depthToArmaBias = 0.0f;
 };
 // Same return value and rules as submitSceneCopy; neither colour nor depth may be written again by the
 // renderer's queue before copyDoneFence() reaches the returned value.

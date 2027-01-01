@@ -83,7 +83,8 @@ struct State {
     uint64_t publishedValue = 0;             // 'rendered' fence value for that image
     bool publishedHandled = false;           // may replace Arma's finished image before the interface
     bool publishedInject = false;            // may go under Arma's remaining passes at the injection point
-    bool publishedReversedZ = false;
+    bool publishedReversedZ = false, publishedArmaReversedZ = false;
+    float publishedDepthScale = 1.0f, publishedDepthBias = 0.0f;
     uint64_t injectedFrame = 0;              // Arma frame whose targets already hold the new image
     uint64_t renderedValue = 0;              // last value signalled on 'rendered'
     uint64_t composeIssued = 0;              // last value D3D11 has queued on 'composed'
@@ -756,6 +757,9 @@ uint64_t submitScene(const SceneSubmit& s) {
             g->publishedHandled = s.showBeforeUi;
             g->publishedInject = withDepth;
             g->publishedReversedZ = s.reversedZ;
+            g->publishedArmaReversedZ = s.armaReversedZ;
+            g->publishedDepthScale = s.depthToArmaScale;
+            g->publishedDepthBias = s.depthToArmaBias;
         }
     }
     return doneValue;
@@ -834,6 +838,9 @@ bool beginInject(uint64_t frame, InjectSource& out, const char*& whyNot) {
     out.height = g->info.height;
     out.colorFormat = g->info.format;
     out.reversedZ = g->publishedReversedZ;
+    out.armaReversedZ = g->publishedArmaReversedZ;
+    out.depthScale = g->publishedDepthScale;
+    out.depthBias = g->publishedDepthBias;
     out.waitValue = g->publishedValue;
     // Registered under the lock: the copy queue will not overwrite either texture until 'composed'
     // reaches this value, so endInject must be called whatever happens next.

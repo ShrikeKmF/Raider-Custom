@@ -73,7 +73,10 @@ before the UI gives the same result with less risk. Taking over presenting stays
 | `assetBegin` / `assetEnd` | model path (`assetBegin` once for the baseline, then once per distance step) | `` |
 | `mapCheck` | model paths | `ok` or `encrypted:<path>` |
 | `set` / `get` | key, value (`get cutOverActive`: `1` only while cut-over is really in effect) | value |
-| `force` | `[key, value]` pairs from the server: `quality`, `cutOver`, `newImage`, `enabled` (off only). Memory only, never saved; no pairs clears it | `ok` |
+| `force` | `[key, value]` pairs from the server: `quality`, `cutOver`, `newImage`, `enabled` (off only), any `fx.<name>` at any of its levels, `preset` 0..2 (every fx key at that preset's level). A forced fx level is what the player gets and also their ceiling: they can set the key lower, never higher. Memory only, never saved; no pairs clears it | `ok` |
+| `set` / `get` `fx.<name>` | level 0..highest of one optional part of the new image. Now: `fx.smaa` (0/1), `fx.reversedDepth` (0/1), `fx.terrainToEdge` (0/1). `get` gives the level in effect (0 while `enabled` is 0) | level |
+| `set` / `get` `preset` | 0 Low, 1 Medium, 2 High: sets every fx key to the preset's level. Reads -1 once a key was set by hand | preset |
+| `get fx.<name>.max`, `get fx.<name>.forced`, `get fxKeys` | highest level the player can have now; forced level or -1; `name:highest,...` for the settings page | text |
 | `shutdown` | | `ok`; unhooks and frees everything; `init` works again afterwards |
 | `version` | | DLL version |
 | `probeWrite` | | `ok`; writes the probe's files now |

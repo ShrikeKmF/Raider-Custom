@@ -25,6 +25,25 @@ bool setSetting(const std::string& key, const std::string& value);   // from SQF
 // Added by the core owner: the value in effect as text ("0"/"1" for switches); false if unknown key.
 bool getSetting(const std::string& key, std::string& value);
 
+// Optional parts of the new image ("fx.<name>" keys). Each has a level from 0 (off) to its highest, and a
+// level per preset. A new one is a line here and a row in the table in config.cpp; set, get, force,
+// presets and settings.ini then know it.
+enum class Fx : int { Smaa, ReversedDepth, TerrainToEdge, Count };
+constexpr int kFxCount = static_cast<int>(Fx::Count);
+// The level in effect now, for the renderer: one relaxed atomic read, any thread, every frame if wanted.
+// It is the player's level, or the preset's; while the server forces the key it is the forced level,
+// or lower if the player has since set it lower (a forced level is a ceiling). 0 while the master
+// switch is off. It only ever tells the renderer what to draw: a PC where the renderer is off or
+// cannot run a part shows Arma's own image, whatever is forced.
+int fxLevel(Fx fx);
+// Keys, all through set / get / force / settings.ini:
+//   fx.<name>          level, 0..highest ("get" gives the level in effect)
+//   preset             0 Low, 1 Medium, 2 High: sets every fx key to that preset's level; -1 once a key was set by hand
+// "get" only:
+//   fx.<name>.max      the highest level the player can have now (the forced level while forced)
+//   fx.<name>.forced   the forced level, -1 if not forced
+//   fxKeys             "name:highest" for every key, comma separated (for the settings page)
+
 // State of this game session only; never saved.
 struct RuntimeFlags {
     std::atomic<bool> newImage{false};        // the one-key switch: the new renderer's image is shown
@@ -33,7 +52,8 @@ struct RuntimeFlags {
 RuntimeFlags& runtimeFlags();
 
 // Values a server admin forces for this session ("force" from SQF). Only these are accepted:
-// quality 0..2, cutOver 0/1, newImage 0/1, enabled 0 (the mod may be forced off, never on).
+// quality 0..2, cutOver 0/1, newImage 0/1, enabled 0 (the mod may be forced off, never on),
+// any fx.<name> at any of its levels, and preset 0..2 (every fx key at that preset's level).
 // They replace the player's values in settings() until cleared and are never written to settings.ini.
 // False: key or value not allowed, nothing changed.
 bool forceSetting(const std::string& key, const std::string& value);

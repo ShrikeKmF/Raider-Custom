@@ -43,14 +43,52 @@ bool parseFloat(const std::string& v, float& out) {
 
 int clampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
+// The fx keys, in the order of the Fx enum.
+struct FxKey {
+    const char* name;   // after "fx."
+    int highest;        // levels are 0..highest
+    int preset[3];      // level at Low, Medium, High
+};
+constexpr FxKey kFx[kFxCount] = {
+    {"smaa", 1, {0, 1, 1}},
+    {"reversedDepth", 1, {1, 1, 1}},
+    {"terrainToEdge", 1, {0, 0, 1}},
+};
+constexpr int kDefaultPreset = 1;
+std::atomic<int> g_fxLevel[kFxCount] = {};
+
+// Index of "fx.<name>" (with 'suffix' after the name, if given), -1 if it is not such a key.
+int fxIndex(const std::string& key, const char* suffix = "") {
+    if (key.compare(0, 3, "fx.") != 0) return -1;
+    for (int i = 0; i < kFxCount; ++i)
+        if (key.compare(3, std::string::npos, std::string(kFx[i].name) + suffix) == 0) return i;
+    return -1;
+}
+
 // Plain copy of every setting: what settings.ini holds.
 struct Values {
     bool enabled = true, probeOnly = false, newImage = false, cutOver = false, logShaders = true;
     int toggleKey = 0x7A, objectViewDistance = 800, quality = 1;
     float imageDiffLimit = 0.0f;
+    int preset = kDefaultPreset;   // -1: the fx levels were set one by one
+    int fx[kFxCount];
+    Values() { usePreset(kDefaultPreset); }
+    void usePreset(int p) {
+        preset = p;
+        for (int i = 0; i < kFxCount; ++i) fx[i] = kFx[i].preset[p];
+    }
 };
 Values g_saved;                          // the player's own choices; under g_lock
-struct Forced { int enabled = -1, cutOver = -1, newImage = -1, quality = -1; };   // -1 = not forced
+struct Forced {
+    int enabled = -1, cutOver = -1, newImage = -1, quality = -1;   // -1 = not forced
+    int fx[kFxCount];
+    Forced() { for (int& level : fx) level = -1; }
+};
+// The forced level of each fx key at the moment the player last set that key under it, -1 if never.
+// While the key is still forced to that same level the player's own level counts, up to the forced one.
+// Kept apart from g_forced because the server's list is cleared and sent again as a whole.
+int g_loweredAt[kFxCount] = {-1, -1, -1};   // under g_lock
+static_assert(kFxCount == 3, "give every fx key a -1 in g_loweredAt");
 Forced g_forced;                         // under g_lock
 std::atomic<int> g_forcedNewImage{-1};   // copy of g_forced.newImage for the per-frame check
 
@@ -65,7 +103,26 @@ bool applyLocked(Values& s, const std::string& key, const std::string& value) {
     if (key == "toggleKey") { if (!parseInt(value, n)) return false; s.toggleKey = clampInt(n, 1, 254); return true; }
     if (key == "objectViewDistance") { if (!parseInt(value, n)) return false; s.objectViewDistance = clampInt(n, 100, 40000); return true; }
     if (key == "quality") { if (!parseInt(value, n)) return false; s.quality = clampInt(n, 0, 2); return true; }
+    if (key == "preset") {
+        if (!parseInt(value, n) || n < -1 || n > 2) return false;
+        if (n >= 0) s.usePreset(n);
+        else s.preset = -1;
+        return true;
+    }
+    if (const int i = fxIndex(key); i >= 0) {
+        if (!parseInt(value, n)) return false;
+        s.fx[i] = clampInt(n, 0, kFx[i].highest);
+        s.preset = -1;
+        return true;
+    }
     return false;
+}
+
+// Under g_lock: the level of one fx key in effect, before the master switch is looked at.
+int fxInEffectLocked(int i) {
+    const int forced = g_forced.fx[i];
+    if (forced < 0) return g_saved.fx[i];
+    return g_loweredAt[i] == forced && g_saved.fx[i] < forced ? g_saved.fx[i] : forced;
 }
 
 // Works out the values in effect and stores them where every thread reads them.
@@ -86,12 +143,18 @@ void publishLocked() {
     s.quality.store(v.quality);
     s.imageDiffLimit.store(v.imageDiffLimit);
     g_forcedNewImage.store(g_forced.newImage, std::memory_order_relaxed);
+    for (int i = 0; i < kFxCount; ++i) g_fxLevel[i].store(v.enabled ? fxInEffectLocked(i) : 0, std::memory_order_relaxed);
 }
 }  // namespace
 
 Settings& settings() {
     static Settings s;
     return s;
+}
+
+int fxLevel(Fx fx) {
+    const int i = static_cast<int>(fx);
+    return i >= 0 && i < kFxCount ? g_fxLevel[i].load(std::memory_order_relaxed) : 0;
 }
 
 RuntimeFlags& runtimeFlags() {
@@ -138,6 +201,10 @@ void saveSettings(const wchar_t* iniPath) {
     std::fprintf(f, "enabled = %d\r\nprobeOnly = %d\r\nnewImage = %d\r\ncutOver = %d\r\n", s.enabled, s.probeOnly, s.newImage, s.cutOver);
     std::fprintf(f, "toggleKey = 0x%X\r\nobjectViewDistance = %d\r\nimageDiffLimit = %g\r\nquality = %d\r\nlogShaders = %d\r\n",
                  static_cast<unsigned>(s.toggleKey), s.objectViewDistance, static_cast<double>(s.imageDiffLimit), s.quality, s.logShaders);
+    // A preset is saved as the preset alone, so its levels follow the preset if a later version changes them.
+    std::fprintf(f, "preset = %d\r\n", s.preset);
+    if (s.preset < 0)
+        for (int i = 0; i < kFxCount; ++i) std::fprintf(f, "fx.%s = %d\r\n", kFx[i].name, s.fx[i]);
     std::fclose(f);
     MoveFileExW(tmp.c_str(), iniPath, MOVEFILE_REPLACE_EXISTING);
 }
@@ -146,6 +213,10 @@ bool setSetting(const std::string& keyIn, const std::string& value) {
     const std::string key = trim(keyIn);
     std::lock_guard<std::mutex> guard(g_lock);
     if (!applyLocked(g_saved, key, trim(value))) return false;
+    // Set while the server forces it: the player's level counts from now on, as far as the forced one.
+    if (const int i = fxIndex(key); i >= 0) g_loweredAt[i] = g_forced.fx[i];
+    if (key == "preset")
+        for (int i = 0; i < kFxCount; ++i) g_loweredAt[i] = g_forced.fx[i];
     publishLocked();
     // The settings page moves the switch itself as well, unless the server holds it.
     if (key == "newImage" && g_forced.newImage < 0) runtimeFlags().newImage.store(g_saved.newImage);
@@ -165,6 +236,16 @@ bool getSetting(const std::string& keyIn, std::string& value) {
     if (key == "objectViewDistance") { value = std::to_string(s.objectViewDistance.load()); return true; }
     if (key == "quality") { value = std::to_string(s.quality.load()); return true; }
     if (key == "imageDiffLimit") { value = std::to_string(s.imageDiffLimit.load()); return true; }
+    if (key == "fxKeys") {
+        value.clear();
+        for (int i = 0; i < kFxCount; ++i) value += std::string(i ? "," : "") + kFx[i].name + ":" + std::to_string(kFx[i].highest);
+        return true;
+    }
+    std::lock_guard<std::mutex> guard(g_lock);
+    if (key == "preset") { value = std::to_string(g_saved.preset); return true; }
+    if (const int i = fxIndex(key); i >= 0) { value = std::to_string(g_fxLevel[i].load(std::memory_order_relaxed)); return true; }
+    if (const int i = fxIndex(key, ".forced"); i >= 0) { value = std::to_string(g_forced.fx[i]); return true; }
+    if (const int i = fxIndex(key, ".max"); i >= 0) { value = std::to_string(g_forced.fx[i] >= 0 ? g_forced.fx[i] : kFx[i].highest); return true; }
     return false;
 }
 
@@ -186,6 +267,12 @@ bool forceSetting(const std::string& keyIn, const std::string& valueIn) {
     } else if (key == "quality") {
         if (!parseInt(value, n) || n < 0 || n > 2) return false;
         g_forced.quality = n;
+    } else if (key == "preset") {
+        if (!parseInt(value, n) || n < 0 || n > 2) return false;
+        for (int i = 0; i < kFxCount; ++i) g_forced.fx[i] = kFx[i].preset[n];
+    } else if (const int i = fxIndex(key); i >= 0) {
+        if (!parseInt(value, n) || n < 0 || n > kFx[i].highest) return false;
+        g_forced.fx[i] = n;
     } else {
         return false;
     }

@@ -17,6 +17,7 @@
 #include "render/lighting.h"
 #include "render/moving.h"
 #include "render/scene.h"
+#include "render/smaa.h"
 #include "render/thread_stats.h"
 
 #include "core/config.h"
@@ -85,7 +86,9 @@ struct Targets {
 struct Camera {
     float viewProj[16] = {};
     float position[3] = {};              // render space
-    bool reversedZ = false;
+    bool reversedZ = false;               // direction of the depth we draw with
+    bool armaReversedZ = false;           // direction of Arma's own depth
+    float toArmaScale = 1, toArmaBias = 0;   // Arma's depth = ours * scale + bias
     float projScale = 0;
 };
 
@@ -112,6 +115,9 @@ struct Renderer::Impl {
     Gpu gpu;
     Scene scene;
     MotionTracker tracker;
+    Smaa smaa;
+    bool smaaAvailable = false;
+    uint32_t colorSrv = kNone;            // the colour target as a texture, for passes that read it
     MovingFrame moving;
     ID3D12CommandQueue* queue = nullptr;
     ComPtr<ID3D12Fence> frameFence;
@@ -146,6 +152,7 @@ struct Renderer::Impl {
     HANDLE wakeEvent = nullptr;
     std::atomic<bool> stop{false};
     std::atomic<bool> allowPartial{false};
+    bool lastReversedZ = false;
     std::mutex frameMutex;               // renderFrame is one at a time
     mutable std::mutex statsMutex;
     Stats stats;
@@ -172,6 +179,7 @@ struct Renderer::Impl {
         D3D12_GPU_VIRTUAL_ADDRESS constants = 0;
         const FrameConstants* fc = nullptr;
         bool reversed = false;
+        bool smaa = false;                // the shell is handed smaa.output() instead of the colour target
         uint32_t timerBase = 0;
         const std::vector<EffectDraw>* effects = nullptr;
         uint32_t staticCount = 0;
@@ -223,6 +231,8 @@ bool Renderer::Impl::init(ID3D12Device* device) {
         l->Close();
     }
     if (!createPipelines() || !createWorkBuffers() || !scene.init(gpu)) return false;
+    smaaAvailable = smaa.init(gpu, rootSig.Get());
+    if (!smaaAvailable) RTG_LOGW("render", "SMAA not available; fx.smaa has no effect");
     if (!imagediff::init(device)) RTG_LOGW("render", "image-difference tool not available");
     if (interop::caps().meshShaders) RTG_LOGI("render", "mesh shaders available; this build draws with ExecuteIndirect only");
     stop = false;
@@ -242,6 +252,9 @@ void Renderer::Impl::shutdown() {
             if (!waitForSerial(serial, kShutdownWaitMs)) RTG_LOGW("render", "GPU still busy at shutdown");
         }
         imagediff::shutdown();
+        smaa.shutdown(gpu);
+        smaaAvailable = false;
+        colorSrv = kNone;
         scene.shutdown();
         targets = Targets();
         for (Buffer* b : {&draws, &args, &counters, &candidates0, &candidates1, &retest, &dispatchArgs}) *b = Buffer();
@@ -269,7 +282,7 @@ bool Renderer::Impl::createPipelines() {
     params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     params[1].Constants.ShaderRegister = 1;
     params[1].Constants.Num32BitValues = 8;
-    D3D12_STATIC_SAMPLER_DESC samplers[2] = {};
+    D3D12_STATIC_SAMPLER_DESC samplers[3] = {};
     samplers[0].Filter = D3D12_FILTER_ANISOTROPIC;
     samplers[0].AddressU = samplers[0].AddressV = samplers[0].AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
     samplers[0].MaxAnisotropy = settings().quality >= 2 ? 16u : settings().quality == 1 ? 8u : 4u;
@@ -281,11 +294,14 @@ bool Renderer::Impl::createPipelines() {
     samplers[1].AddressU = samplers[1].AddressV = samplers[1].AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
     samplers[1].MaxAnisotropy = 1;
     samplers[1].ShaderRegister = 1;
+    samplers[2] = samplers[1];
+    samplers[2].Filter = D3D12_FILTER_MIN_MAG_MIP_POINT;
+    samplers[2].ShaderRegister = 2;
     D3D12_VERSIONED_ROOT_SIGNATURE_DESC rs = {};
     rs.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
     rs.Desc_1_1.NumParameters = 2;
     rs.Desc_1_1.pParameters = params;
-    rs.Desc_1_1.NumStaticSamplers = 2;
+    rs.Desc_1_1.NumStaticSamplers = 3;
     rs.Desc_1_1.pStaticSamplers = samplers;
     rs.Desc_1_1.Flags = D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED;
     ComPtr<ID3DBlob> blob, error;
@@ -515,6 +531,8 @@ bool Renderer::Impl::ensureTargets(const interop::TargetInfo& info) {
         uav.Texture2D.MipSlice = m;
         device->CreateUnorderedAccessView(t.hiz->GetResource(), nullptr, &uav, gpu.slotCpu(t.hizMipUav[m]));
     }
+    if (colorSrv == kNone) colorSrv = gpu.allocSlot();
+    device->CreateShaderResourceView(t.color->GetResource(), nullptr, gpu.slotCpu(colorSrv));
     if (psoFormat != t.format) {
         // Pipelines carry the colour format. The old ones may be in lists still running.
         for (auto& row : psoDraw) {
@@ -532,8 +550,8 @@ bool Renderer::Impl::ensureTargets(const interop::TargetInfo& info) {
 // Works out the camera from what the probe recovered, and how Arma's render space sits in the map.
 bool Renderer::Impl::computeCamera(const FrameSnapshot& frame, Camera& cam, SpaceInfo& space) {
     const float* v = frame.camera.view.m.data();
-    const float* p = frame.camera.proj.m.data();
-    mul44(v, p, cam.viewProj);
+    float p[16];
+    std::memcpy(p, frame.camera.proj.m.data(), sizeof(p));
     for (float f : cam.viewProj) {
         if (!std::isfinite(f)) return false;
     }
@@ -543,8 +561,31 @@ bool Renderer::Impl::computeCamera(const FrameSnapshot& frame, Camera& cam, Spac
     // Depth direction: compare depth close to the camera and far away, both in front of it.
     const float sign = wz > 0 ? 1.0f : -1.0f;
     const auto depthAt = [&](float distance) { return (p[10] * sign * distance + p[14]) / (wz * sign * distance); };
-    cam.reversedZ = depthAt(1.0f) > depthAt(1000.0f);
-    cam.projScale = 0.5f * static_cast<float>(targets.height) * std::fabs(p[5]);
+    cam.armaReversedZ = depthAt(1.0f) > depthAt(1000.0f);
+    cam.reversedZ = cam.armaReversedZ;
+    cam.toArmaScale = 1.0f;
+    cam.toArmaBias = 0.0f;
+    if (fxLevel(Fx::ReversedDepth) > 0) {
+        // Arma's depth at a distance is a + b / distance. Ours becomes near / distance: 1 at Arma's near
+        // plane, 0 at infinity, which keeps float precision even at the map edge and needs no far plane.
+        // Both are linear in 1 / distance, so ours converts back exactly: arma = a + (b / near) * ours.
+        const float a = p[10] / wz, b = p[14] / (wz * sign);
+        const float nearPlane = cam.armaReversedZ ? b / (1.0f - a) : -b / a;
+        if (std::isfinite(nearPlane) && nearPlane > 1e-4f && nearPlane < 100.0f) {
+            p[2] = p[6] = p[10] = 0.0f;
+            p[14] = nearPlane * std::fabs(wz);
+            cam.reversedZ = true;
+            cam.toArmaScale = b / nearPlane;
+            cam.toArmaBias = a;
+        }
+    }
+    if (cam.reversedZ != lastReversedZ) {
+        // Last frame's depth pyramid and matrices are in the other convention: start afresh.
+        lastReversedZ = cam.reversedZ;
+        havePrev = false;
+        targets.hizValid = false;
+    }
+    mul44(v, p, cam.viewProj);    cam.projScale = 0.5f * static_cast<float>(targets.height) * std::fabs(p[5]);
     // Camera position: view = [R 0; T 1] with row vectors, so position = -T * transpose(R).
     for (int j = 0; j < 3; ++j) cam.position[j] = -(v[12] * v[j * 4 + 0] + v[13] * v[j * 4 + 1] + v[14] * v[j * 4 + 2]);
 
@@ -846,7 +887,15 @@ void Renderer::Impl::recordEffects(ID3D12GraphicsCommandList* cmd, const FrameCt
 void Renderer::Impl::recordFinish(ID3D12GraphicsCommandList* cmd, const FrameCtx& ctx) {
     timestamp(cmd, ctx, 5);
     D3D12_RESOURCE_BARRIER b[4];
-    b[0] = transitionBarrier(targets.color->GetResource(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    if (ctx.smaa) {
+        // Anti-aliasing reads the finished image and writes its own output, which the shell then copies.
+        b[0] = transitionBarrier(targets.color->GetResource(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        cmd->ResourceBarrier(1, b);
+        smaa.record(cmd, gpu, ctx.fr->ring, colorSrv);
+    }
+    b[0] = transitionBarrier(targets.color->GetResource(),
+                             ctx.smaa ? D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE : D3D12_RESOURCE_STATE_RENDER_TARGET,
+                             D3D12_RESOURCE_STATE_COPY_SOURCE);
     b[1] = transitionBarrier(counters.res(), kIndirect, D3D12_RESOURCE_STATE_COPY_SOURCE);
     b[2] = transitionBarrier(args.res(), kIndirect, kUav);
     b[3] = transitionBarrier(draws.res(), kReadState, kUav);
@@ -932,6 +981,7 @@ void Renderer::Impl::renderFrame(const FrameSnapshot& frame) {
     if (draw) {
         buildMovingFrame(frame, scene, space, moving, plan);
         tracker.match(moving, space);
+        if (space.axesValid) scene.appendLand(moving);
 
         // Moving instances, their last-frame transforms and bones go straight into upload memory, on all cores.
         const uint32_t n = static_cast<uint32_t>(moving.items.size());
@@ -1079,6 +1129,7 @@ void Renderer::Impl::renderFrame(const FrameSnapshot& frame) {
     ctx.constants = constSlice.res->GetGPUVirtualAddress() + constSlice.offset;
     ctx.fc = &fc;
     ctx.reversed = cam.reversedZ;
+    ctx.smaa = draw && smaaAvailable && fxLevel(Fx::Smaa) > 0 && smaa.resize(gpu, targets.width, targets.height, targets.format);
     ctx.timerBase = static_cast<uint32_t>(serial % kFrameCount) * kTimersPerFrame;
     ctx.effects = &effects;
     ctx.staticCount = staticCount;
@@ -1185,7 +1236,8 @@ void Renderer::Impl::renderFrame(const FrameSnapshot& frame) {
     if (draw) {
         targets.hizValid = true;
         interop::SceneSubmit s;
-        s.color = (handled || injectable) ? targets.color->GetResource() : nullptr;
+        ID3D12Resource* const image = (ctx.smaa && smaa.wroteOutput()) ? smaa.output() : targets.color->GetResource();
+        s.color = (handled || injectable) ? image : nullptr;
         s.depth = injectable ? targets.depth->GetResource() : nullptr;   // rests in DEPTH_WRITE
         s.srcDone = frameFence.Get();
         s.srcDoneValue = serial;
@@ -1193,6 +1245,9 @@ void Renderer::Impl::renderFrame(const FrameSnapshot& frame) {
         s.showBeforeUi = handled;
         s.showAtInjection = injectable;
         s.reversedZ = cam.reversedZ;
+        s.armaReversedZ = cam.armaReversedZ;
+        s.depthToArmaScale = cam.toArmaScale;
+        s.depthToArmaBias = cam.toArmaBias;
         const uint64_t busy = interop::submitScene(s);
         if (busy) targets.colorBusyUntil = busy;
         std::memcpy(prevViewProj, cam.viewProj, sizeof(prevViewProj));

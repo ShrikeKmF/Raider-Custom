@@ -33,7 +33,8 @@ void retire(Microsoft::WRL::ComPtr<IUnknown> object);
 struct InjectSource {
     Microsoft::WRL::ComPtr<ID3D11Texture2D> color, depth;   // our shared textures, never Arma's
     uint32_t width = 0, height = 0, colorFormat = 0;
-    bool reversedZ = false;
+    bool reversedZ = false, armaReversedZ = false;
+    float depthScale = 1.0f, depthBias = 0.0f;   // Arma's depth = ours * scale + bias
     uint64_t waitValue = 0, composeValue = 0;
 };
 ID3D11Device* device11();

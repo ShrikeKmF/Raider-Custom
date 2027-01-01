@@ -192,6 +192,11 @@ void Scene::shutdown() {
     }
     std::lock_guard<std::mutex> lock(mu_);
     finishedMeshes_.clear();
+    finishedLand_.reset();
+    landFor_.reset();
+    landFailedFor_.reset();
+    landModels_.clear();
+    landBuilding_ = false;
     finishedTextures_.clear();
     texturesToCopy_.clear();
     textureHold_.clear();
@@ -400,6 +405,7 @@ void Scene::update(UploadRing& ring) {
             materialForLocked(plain);
         }
         integrateLoadsLocked();
+        updateLandLocked();
         pollStaticModelsLocked();
     }
     followMap();
