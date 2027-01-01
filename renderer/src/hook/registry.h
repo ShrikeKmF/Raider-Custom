@@ -103,12 +103,31 @@ struct Registry {
 };
 Registry& registry();
 
+// A small table per thread in front of a PtrMap. The record for an address is made once and is the same
+// object for good (nothing is ever removed), so an entry can never go wrong; whether the object is
+// alive is the record's to say, as before. Saves the walk through the big shared table on every call.
+template <class V>
+inline V* findFast(const PtrMap<V>& map, const void* key) {
+    struct Entry {
+        const void* key;
+        const void* map;
+        V* value;
+    };
+    static thread_local Entry table[256];
+    const uintptr_t k = reinterpret_cast<uintptr_t>(key);
+    Entry& e = table[((k >> 4) ^ (k >> 12)) & 255];
+    if (e.key == key && e.map == &map) return e.value;
+    V* value = map.find(key);
+    if (value) e = Entry{key, &map, value};
+    return value;
+}
+
 inline ResourceRecord* liveResource(const void* object) {
-    ResourceRecord* r = object ? registry().resources.find(object) : nullptr;
+    ResourceRecord* r = object ? findFast(registry().resources, object) : nullptr;
     return r && r->alive.load(std::memory_order_relaxed) ? r : nullptr;
 }
 inline ShaderRecord* liveShader(const void* object) {
-    ShaderRecord* r = object ? registry().shaders.find(object) : nullptr;
+    ShaderRecord* r = object ? findFast(registry().shaders, object) : nullptr;
     return r && r->alive.load(std::memory_order_relaxed) ? r : nullptr;
 }
 inline QueryRecord* liveQuery(const void* object) {

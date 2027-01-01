@@ -12,6 +12,7 @@
 #include "safety/safety.h"
 #include "world/map_db.h"
 #include <windows.h>
+#include <intrin.h>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -243,12 +244,17 @@ __declspec(dllexport) void __stdcall RVExtensionVersion(char* output, unsigned i
 
 __declspec(dllexport) void __stdcall RVExtension(char* output, unsigned int outputSize, const char* function) {
     rtg::ext::pinModule();
+    const unsigned long long before = __rdtsc();
     rtg::ext::call(output, outputSize, function, nullptr, 0);
+    rtg::capture::noteExtensionCall(static_cast<long long>(__rdtsc() - before));
 }
 
 __declspec(dllexport) int __stdcall RVExtensionArgs(char* output, unsigned int outputSize, const char* function, const char** argv, unsigned int argc) {
     rtg::ext::pinModule();
-    return rtg::ext::call(output, outputSize, function, argv, argc);
+    const unsigned long long before = __rdtsc();
+    const int result = rtg::ext::call(output, outputSize, function, argv, argc);
+    rtg::capture::noteExtensionCall(static_cast<long long>(__rdtsc() - before));
+    return result;
 }
 
 __declspec(dllexport) void __stdcall RVExtensionRegisterCallback(int (*callbackProc)(char const* name, char const* function, char const* data)) {

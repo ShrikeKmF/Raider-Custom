@@ -33,6 +33,8 @@ struct Totals {
     uint64_t draws = 0, drawsDeferred = 0, unknownShaderDraws = 0, commandLists = 0;
     double frameMs = 0, hookMsImmediate = 0, hookMsDeferred = 0, d3dMsImmediate = 0, d3dMsDeferred = 0;
     uint64_t callsImmediate = 0, callsDeferred = 0;
+    double timingMs = 0, hookMsByGroup[capture::kCallGroups] = {};
+    uint64_t callsByGroup[capture::kCallGroups] = {};
     uint64_t measuredDraws = 0, sampledDraws = 0;   // coverage: how many draws of sampled frames could be measured
     double gpuMs = 0;
     uint64_t gpuFrames = 0;
@@ -274,6 +276,18 @@ std::string summaryText() {
         100.0 * ratio(t.measuredDraws, t.sampledDraws), 100.0 * ratio(t.uiFound, t.frames));
     out += buf;
     std::snprintf(buf, sizeof(buf),
+        "Our hooks by kind of call, timed frames, all contexts. Of the %.3f ms, about %.3f ms is the timing itself\r\n"
+        "(an estimate: a hook that does nothing, timed in a loop), which leaves about %.3f ms for a frame that is not timed.\r\n",
+        (t.hookMsImmediate + t.hookMsDeferred) / timed, t.timingMs / timed, (t.hookMsImmediate + t.hookMsDeferred - t.timingMs) / timed);
+    out += buf;
+    for (int g = 0; g < capture::kCallGroups; ++g) {
+        const double calls = static_cast<double>(t.callsByGroup[g]);
+        std::snprintf(buf, sizeof(buf), "  %-14s %8.0f calls/frame  %7.3f ms/frame  %5.0f ns per call\r\n", capture::callGroupName(g), calls / timed,
+                      t.hookMsByGroup[g] / timed, calls > 0 ? 1.0e6 * t.hookMsByGroup[g] / calls : 0.0);
+        out += buf;
+    }
+    out += "\r\n";
+    std::snprintf(buf, sizeof(buf),
         "Gate 2: share of 3D draws where pass, object position and material inputs are all identified by shader_table.json\r\n"
         "  3D draws looked at: %llu\r\n"
         "  all three identified: %.1f %%   (entries marked confirmed only: %.1f %%)\r\n"
@@ -352,7 +366,7 @@ public:
         }
 
         if (st.frameNumber) {
-            char row[640];
+            char row[1280];
             int n = std::snprintf(row, sizeof(row), "%llu,%.3f,%.3f,%d,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u", static_cast<unsigned long long>(st.frameNumber),
                                   nowSeconds(), st.frameMs, st.full ? 1 : 0, st.draws, st.drawsDeferred, st.commandLists, st.passes, st.dispatches,
                                   st.clears, st.bufferWrites, st.drawsToBackBuffer, st.fullScreenDraws, st.depthOnlyDraws, st.drawsUnknownShader);
@@ -364,12 +378,23 @@ public:
             }
             if (n > 0 && n < static_cast<int>(sizeof(row))) {
                 if (st.timed)
-                    std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",%.4f,%.4f,%.4f,%.4f,%u,%u,%u,%llu\r\n", st.d3dMsImmediate, st.d3dMsDeferred,
+                    n += std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",%.4f,%.4f,%.4f,%.4f,%u,%u,%u,%llu", st.d3dMsImmediate, st.d3dMsDeferred,
                                   st.hookMsImmediate, st.hookMsDeferred, st.callsImmediate, st.callsDeferred, st.deferredContexts,
                                   static_cast<unsigned long long>(st.cbBytesCopied));
                 else
-                    std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",,,,,,,,%llu\r\n", static_cast<unsigned long long>(st.cbBytesCopied));
+                    n += std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",,,,,,,,%llu", static_cast<unsigned long long>(st.cbBytesCopied));
             }
+            if (n > 0 && n < static_cast<int>(sizeof(row)))
+                n += std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",%.3f,%u,%.3f", st.presentMs, st.extensionCalls, st.extensionMs);
+            if (n > 0 && n < static_cast<int>(sizeof(row))) {
+                if (st.timed) n += std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",%.4f", st.timingMs);
+                else n += std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",");
+            }
+            for (int g = 0; g < capture::kCallGroups && n > 0 && n < static_cast<int>(sizeof(row)); ++g) {
+                if (st.timed) n += std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",%u,%.4f", st.callsByGroup[g], st.hookMsByGroup[g]);
+                else n += std::snprintf(row + n, sizeof(row) - static_cast<size_t>(n), ",,");
+            }
+            if (n > 0 && n < static_cast<int>(sizeof(row)) - 2) std::memcpy(row + n, "\r\n", 3);
             std::lock_guard<std::mutex> guard(s.lock);
             s.frameRows += row;
             Totals& t = s.totals;
@@ -391,6 +416,11 @@ public:
                 t.d3dMsImmediate += st.d3dMsImmediate;
                 t.d3dMsDeferred += st.d3dMsDeferred;
                 t.callsImmediate += st.callsImmediate;
+                t.timingMs += st.timingMs;
+                for (int g = 0; g < capture::kCallGroups; ++g) {
+                    t.callsByGroup[g] += st.callsByGroup[g];
+                    t.hookMsByGroup[g] += st.hookMsByGroup[g];
+                }
                 t.callsDeferred += st.callsDeferred;
                 if (st.deferredContexts > t.maxDeferredContexts) t.maxDeferredContexts = st.deferredContexts;
             }
@@ -512,7 +542,9 @@ void start(const std::wstring& rootFolder, const std::string& gameVersion) {
     std::string header = "frame,time_s,frame_ms,sampled,draws,draws_deferred,command_lists,passes,dispatches,clears,buffer_writes,"
                          "draws_to_backbuffer,fullscreen_draws,depth_only_draws,draws_unknown_shader";
     for (int k = 0; k < capture::kPassKinds; ++k) header += std::string(",draws_") + passKindName(static_cast<PassKind>(k));
-    header += ",ui_first_draw,d3d_ms_immediate,d3d_ms_deferred,hook_ms_immediate,hook_ms_deferred,calls_immediate,calls_deferred,deferred_contexts,cb_bytes_copied\r\n";
+    header += ",ui_first_draw,d3d_ms_immediate,d3d_ms_deferred,hook_ms_immediate,hook_ms_deferred,calls_immediate,calls_deferred,deferred_contexts,cb_bytes_copied,present_ms,ext_calls,ext_ms,timing_ms_estimate";
+    for (int g = 0; g < capture::kCallGroups; ++g) header += std::string(",calls_") + capture::callGroupName(g) + ",hook_ms_" + capture::callGroupName(g);
+    header += "\r\n";
     appendFile(s.framesPath, header);
     appendFile(s.passesPath, "frame,first_draw,draws,kind,width,height,has_colour,has_depth,gpu_ms\r\n");
     setDumpFolder(s.folder + L"\\shaders");

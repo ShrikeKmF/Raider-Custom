@@ -400,7 +400,7 @@ ViewRecord* registerView(void* view, ID3D11Resource* resource) {
 
 ViewRecord* viewRecord(ID3D11View* view) {
     if (!view) return nullptr;
-    if (ViewRecord* v = registry().views.find(view); v && v->alive.load(std::memory_order_relaxed)) return v;
+    if (ViewRecord* v = findFast(registry().views, view); v && v->alive.load(std::memory_order_relaxed)) return v;
     g_madeAtBind.fetch_add(1, std::memory_order_relaxed);
     ID3D11Resource* resource = nullptr;
     view->GetResource(&resource);
@@ -482,7 +482,7 @@ void registerState(void* state, int kind, const void* desc, size_t descSize) {
 
 uint32_t idOf(const PtrMap<IdRecord>& map, const void* object) {
     if (!object) return 0;
-    const IdRecord* r = map.find(object);
+    const IdRecord* r = findFast(map, object);
     return r ? r->id.load(std::memory_order_relaxed) : 0;
 }
 

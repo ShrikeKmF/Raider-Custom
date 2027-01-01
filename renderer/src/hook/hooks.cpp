@@ -157,22 +157,30 @@ inline int64_t tscNow() { return static_cast<int64_t>(__rdtsc()); }
 
 // Times one hooked call when the probe has timing on: whole detour, and the original inside it.
 struct CallScope {
-    ContextState* s;
+    ContextCounters* counters;
+    int group;
     int64_t start = 0, originalStart = 0, original = 0;
-    explicit CallScope(ContextState* state) : s(state) {
-        if (s && g_timing.load(std::memory_order_relaxed)) start = tscNow();
+    explicit CallScope(ContextState* state, int callGroup = CallOther) : counters(state ? &state->counters : nullptr), group(callGroup) {
+        if (counters && g_timing.load(std::memory_order_relaxed)) start = tscNow();
     }
+    CallScope(ContextCounters* into, int callGroup) : counters(into), group(callGroup), start(tscNow()) {}   // timing's own cost, see timingSelfTicks
     void in() { if (start) originalStart = tscNow(); }
     // A thread moved between processors whose counters differ can see time run backwards: such a span counts as nothing.
     void out() { if (start) { const int64_t d = tscNow() - originalStart; if (d > 0) original += d; } }
     ~CallScope() {
         if (!start) return;
-        const int64_t total = tscNow() - start;
-        ContextCounters::add(s->counters.ticksTotal, total > original ? total : original);
-        ContextCounters::add(s->counters.ticksOriginal, original);
-        ContextCounters::add(s->counters.calls, 1);
+        int64_t total = tscNow() - start;
+        if (total < original) total = original;
+        ContextCounters::add(counters->ticksTotal, total);
+        ContextCounters::add(counters->ticksOriginal, original);
+        ContextCounters::add(counters->calls, 1);
+        ContextCounters::add(counters->groupTicks[group], total - original);
+        ContextCounters::add(counters->groupCalls[group], 1);
     }
 };
+
+std::atomic<int64_t> g_timingSelfTicks{-1};
+std::atomic<int64_t> g_presentTicks{0};
 
 // ---------------------------------------------------------------- state tracking helpers
 
@@ -460,7 +468,7 @@ inline Fn original(void* p) { return reinterpret_cast<Fn>(p); }
 
 CTX_DETOUR(void, Draw, UINT vertexCount, UINT startVertex) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallDraw);
     bool keep = true;
     if (s) {
         DrawCall& d = s->bound.draw;
@@ -474,7 +482,7 @@ CTX_DETOUR(void, Draw, UINT vertexCount, UINT startVertex) {
 
 CTX_DETOUR(void, DrawIndexed, UINT indexCount, UINT startIndex, INT baseVertex) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallDraw);
     bool keep = true;
     if (s) {
         DrawCall& d = s->bound.draw;
@@ -488,7 +496,7 @@ CTX_DETOUR(void, DrawIndexed, UINT indexCount, UINT startIndex, INT baseVertex) 
 
 CTX_DETOUR(void, DrawInstanced, UINT vertexCount, UINT instanceCount, UINT startVertex, UINT startInstance) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallDraw);
     bool keep = true;
     if (s) {
         DrawCall& d = s->bound.draw;
@@ -502,7 +510,7 @@ CTX_DETOUR(void, DrawInstanced, UINT vertexCount, UINT instanceCount, UINT start
 
 CTX_DETOUR(void, DrawIndexedInstanced, UINT indexCount, UINT instanceCount, UINT startIndex, INT baseVertex, UINT startInstance) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallDraw);
     bool keep = true;
     if (s) {
         DrawCall& d = s->bound.draw;
@@ -517,7 +525,7 @@ CTX_DETOUR(void, DrawIndexedInstanced, UINT indexCount, UINT instanceCount, UINT
 
 CTX_DETOUR(void, DrawAuto) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallDraw);
     bool keep = true;
     if (s) {
         s->bound.draw = DrawCall();
@@ -530,7 +538,7 @@ CTX_DETOUR(void, DrawAuto) {
 
 CTX_DETOUR(void, DrawIndexedInstancedIndirect, ID3D11Buffer* args, UINT offset) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallDraw);
     bool keep = true;
     if (s) {
         s->bound.draw = DrawCall();
@@ -543,7 +551,7 @@ CTX_DETOUR(void, DrawIndexedInstancedIndirect, ID3D11Buffer* args, UINT offset) 
 
 CTX_DETOUR(void, DrawInstancedIndirect, ID3D11Buffer* args, UINT offset) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallDraw);
     bool keep = true;
     if (s) {
         s->bound.draw = DrawCall();
@@ -674,7 +682,7 @@ inline void dropStaleMap(ContextState* s, void* resource, UINT subresource) noex
 
 CTX_DETOUR(HRESULT, Map, ID3D11Resource* resource, UINT subresource, D3D11_MAP type, UINT flags, D3D11_MAPPED_SUBRESOURCE* mapped) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallUpload);
     const bool reading = type == D3D11_MAP_READ || type == D3D11_MAP_READ_WRITE;
     // Only the first subresource is ever answered (that is all cut-over learns), and only while the
     // answered Map can be remembered until its Unmap.
@@ -723,7 +731,7 @@ CTX_DETOUR(HRESULT, Map, ID3D11Resource* resource, UINT subresource, D3D11_MAP t
 
 CTX_DETOUR(void, Unmap, ID3D11Resource* resource, UINT subresource) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallUpload);
     if (!s && g_substituted.load(std::memory_order_relaxed) > 0) forwardOrphan(c, resource, subresource);
     if (s && s->mapCount) {
         for (uint32_t i = s->mapCount; i-- > 0;) {
@@ -746,7 +754,7 @@ CTX_DETOUR(void, Unmap, ID3D11Resource* resource, UINT subresource) {
 
 CTX_DETOUR(void, UpdateSubresource, ID3D11Resource* resource, UINT subresource, const D3D11_BOX* box, const void* data, UINT rowPitch, UINT depthPitch) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallUpload);
     if (s && data && subresource == 0 && !box) {
         if (ResourceRecord* rec = liveResource(resource)) {
             if (rec->kind == 0) {
@@ -770,7 +778,7 @@ CTX_DETOUR(void, UpdateSubresource, ID3D11Resource* resource, UINT subresource, 
 #define SHADER_DETOUR(name, type, stage) \
     CTX_DETOUR(void, name, type* shader, ID3D11ClassInstance* const* instances, UINT instanceCount) { \
         ContextState* s = enter(c); \
-        CallScope scope(s); \
+        CallScope scope(s, CallSetShader); \
         if (s) trackShader(*s, stage, shader); \
         scope.in(); CTX_ORIG(name, shader, instances, instanceCount); scope.out(); \
     }
@@ -784,7 +792,7 @@ SHADER_DETOUR(DSSetShader, ID3D11DomainShader, 4)
 #define CB_DETOUR(name, stage) \
     CTX_DETOUR(void, name, UINT start, UINT count, ID3D11Buffer* const* buffers) { \
         ContextState* s = enter(c); \
-        CallScope scope(s); \
+        CallScope scope(s, CallSetConstants); \
         if (s) RTG_GUARDED(trackConstantBuffers(*s, stage, start, count, buffers)); \
         scope.in(); CTX_ORIG(name, start, count, buffers); scope.out(); \
     }
@@ -796,7 +804,7 @@ CB_DETOUR(GSSetConstantBuffers, 2)
 #define SRV_DETOUR(name, stage) \
     CTX_DETOUR(void, name, UINT start, UINT count, ID3D11ShaderResourceView* const* views) { \
         ContextState* s = enter(c); \
-        CallScope scope(s); \
+        CallScope scope(s, CallSetResources); \
         if (s) RTG_GUARDED(trackShaderResources(*s, stage, start, count, views)); \
         scope.in(); CTX_ORIG(name, start, count, views); scope.out(); \
     }
@@ -807,28 +815,28 @@ SRV_DETOUR(GSSetShaderResources, 2)
 
 CTX_DETOUR(void, IASetVertexBuffers, UINT start, UINT count, ID3D11Buffer* const* buffers, const UINT* strides, const UINT* offsets) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallSetState);
     if (s) RTG_GUARDED(trackVertexBuffers(*s, start, count, buffers, strides, offsets));
     scope.in(); CTX_ORIG(IASetVertexBuffers, start, count, buffers, strides, offsets); scope.out();
 }
 
 CTX_DETOUR(void, IASetIndexBuffer, ID3D11Buffer* buffer, DXGI_FORMAT format, UINT offset) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallSetState);
     if (s) RTG_GUARDED(trackIndexBuffer(*s, buffer, format, offset));
     scope.in(); CTX_ORIG(IASetIndexBuffer, buffer, format, offset); scope.out();
 }
 
 CTX_DETOUR(void, IASetInputLayout, ID3D11InputLayout* layout) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallSetState);
     if (s) s->bound.proto.inputLayoutId = idOf(registry().layouts, layout);
     scope.in(); CTX_ORIG(IASetInputLayout, layout); scope.out();
 }
 
 CTX_DETOUR(void, IASetPrimitiveTopology, D3D11_PRIMITIVE_TOPOLOGY topology) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallSetState);
     if (s) s->bound.proto.topology = static_cast<uint8_t>(topology);
     scope.in(); CTX_ORIG(IASetPrimitiveTopology, topology); scope.out();
 }
@@ -840,7 +848,7 @@ inline void targetsChanged(ContextState* s, ID3D11DeviceContext* c) {
 
 CTX_DETOUR(void, OMSetRenderTargets, UINT count, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallSetState);
     if (s) {
         RTG_GUARDED(trackTargets(*s, count, rtvs, dsv));
         targetsChanged(s, c);
@@ -851,7 +859,7 @@ CTX_DETOUR(void, OMSetRenderTargets, UINT count, ID3D11RenderTargetView* const* 
 CTX_DETOUR(void, OMSetRenderTargetsAndUnorderedAccessViews, UINT count, ID3D11RenderTargetView* const* rtvs, ID3D11DepthStencilView* dsv,
            UINT uavStart, UINT uavCount, ID3D11UnorderedAccessView* const* uavs, const UINT* initialCounts) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallSetState);
     if (s && count != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) {
         RTG_GUARDED(trackTargets(*s, count, rtvs, dsv));
         targetsChanged(s, c);
@@ -861,28 +869,28 @@ CTX_DETOUR(void, OMSetRenderTargetsAndUnorderedAccessViews, UINT count, ID3D11Re
 
 CTX_DETOUR(void, OMSetBlendState, ID3D11BlendState* state, const FLOAT* factor, UINT sampleMask) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallSetState);
     if (s) s->bound.proto.blendId = idOf(registry().states, state);
     scope.in(); CTX_ORIG(OMSetBlendState, state, factor, sampleMask); scope.out();
 }
 
 CTX_DETOUR(void, OMSetDepthStencilState, ID3D11DepthStencilState* state, UINT stencilRef) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallSetState);
     if (s) s->bound.proto.depthId = idOf(registry().states, state);
     scope.in(); CTX_ORIG(OMSetDepthStencilState, state, stencilRef); scope.out();
 }
 
 CTX_DETOUR(void, RSSetState, ID3D11RasterizerState* state) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallSetState);
     if (s) s->bound.proto.rasterId = idOf(registry().states, state);
     scope.in(); CTX_ORIG(RSSetState, state); scope.out();
 }
 
 CTX_DETOUR(void, RSSetViewports, UINT count, const D3D11_VIEWPORT* viewports) {
     ContextState* s = enter(c);
-    CallScope scope(s);
+    CallScope scope(s, CallSetState);
     if (s && count && viewports) {
         float* v = s->bound.viewport;
         v[0] = viewports[0].TopLeftX; v[1] = viewports[0].TopLeftY; v[2] = viewports[0].Width; v[3] = viewports[0].Height;
@@ -1219,7 +1227,9 @@ void presentEnd(IDXGISwapChain* sc) {
 }
 
 HRESULT STDMETHODCALLTYPE hk_Present(IDXGISwapChain* sc, UINT syncInterval, UINT flags) {
+    const int64_t before = tscNow();
     const bool ours = presentBegin(sc, flags);
+    if (ours) g_presentTicks.store(tscNow() - before, std::memory_order_relaxed);
     // Whatever DXGI does to the context inside Present (and a Present that forwards to Present1) is not Arma drawing.
     ++t_thread.depth;
     HRESULT hr = original<decltype(&hk_Present)>(o_Present[0])(sc, syncInterval, flags);
@@ -1229,7 +1239,9 @@ HRESULT STDMETHODCALLTYPE hk_Present(IDXGISwapChain* sc, UINT syncInterval, UINT
 }
 
 HRESULT STDMETHODCALLTYPE hk_Present1(IDXGISwapChain1* sc, UINT syncInterval, UINT flags, const DXGI_PRESENT_PARAMETERS* params) {
+    const int64_t before = tscNow();
     const bool ours = presentBegin(sc, flags);
+    if (ours) g_presentTicks.store(tscNow() - before, std::memory_order_relaxed);
     ++t_thread.depth;
     HRESULT hr = original<decltype(&hk_Present1)>(o_Present1[0])(sc, syncInterval, flags, params);
     --t_thread.depth;
@@ -1610,6 +1622,23 @@ std::shared_ptr<const std::vector<uint8_t>> constantBufferNow(ContextState& s, R
 }
 
 void setCallTiming(bool on) { g_timing.store(on, std::memory_order_relaxed); }
+
+int64_t timingSelfTicks() {
+    int64_t known = g_timingSelfTicks.load(std::memory_order_relaxed);
+    if (known >= 0) return known;
+    constexpr int kRounds = 2048;
+    ContextCounters counters;
+    for (int i = 0; i < kRounds; ++i) {
+        CallScope scope(&counters, CallOther);
+        scope.in();
+        scope.out();
+    }
+    known = counters.groupTicks[CallOther].load(std::memory_order_relaxed) / kRounds;
+    g_timingSelfTicks.store(known, std::memory_order_relaxed);
+    return known;
+}
+
+int64_t lastPresentTicks() { return g_presentTicks.load(std::memory_order_relaxed); }
 void setRecording(bool on) { g_recording.store(on, std::memory_order_relaxed); }
 void setKeepConstantBuffers(bool on) { g_keepCb.store(on, std::memory_order_relaxed); }
 

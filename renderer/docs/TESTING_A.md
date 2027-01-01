@@ -132,6 +132,14 @@ from that instant, and the hooks are taken out of Arma's functions straight afte
 run: we know no way to make BattlEye load into a game that was started without it. If the log has
 "Windows would not report module loads", only the half-second check is working.
 
+Columns for finding stalls, in every row of `probe_*.csv`: `present_ms` (our own work at the start of
+the Present call before that frame), `ext_calls` and `ext_ms` (Arma's calls into the extension since the
+last Present, and how long they took). A long `frame_ms` with all three small was not spent in our code
+on the render thread or in an extension call. Timed rows also have calls and our time per kind of call
+(`calls_upload`, `hook_ms_upload`, ... : upload = Map, Unmap, UpdateSubresource) and `timing_ms_estimate`,
+what the timing itself adds: measured by timing a hook that does nothing, so it is a low estimate.
+`summary.txt` has the same per kind, and our time with that estimate taken off.
+
 In every mode some frames are timed call by call (probe: the samples and one plain frame in 256;
 renderer: one frame in 32), and `status` → `timings.hookMsMainThread`
 (`hookMsOtherThreads`, `hookTimedFrame`) gives our own time inside Arma's D3D11 calls for the newest such

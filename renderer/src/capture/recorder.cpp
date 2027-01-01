@@ -104,6 +104,9 @@ struct FrameState {
 };
 FrameState g_frame;
 double g_msPerTick = 0;
+std::atomic<int64_t> g_extensionTicks{0};
+std::atomic<uint32_t> g_extensionCalls{0};
+static_assert(kCallGroups == hook::kCallGroups, "FrameStats and the hooks must agree on the call groups");
 double g_msPerTsc = 0;               // measured over the frame being finished; Present thread only
 
 std::mutex g_scriptLock;
@@ -443,6 +446,10 @@ private:
         st.clears += c.clears.exchange(0, std::memory_order_relaxed);
         st.bufferWrites += c.writes.exchange(0, std::memory_order_relaxed);
         st.cbBytesCopied += c.cbBytes.exchange(0, std::memory_order_relaxed);
+        for (int g = 0; g < kCallGroups; ++g) {
+            st.callsByGroup[g] += c.groupCalls[g].exchange(0, std::memory_order_relaxed);
+            st.hookMsByGroup[g] += static_cast<double>(c.groupTicks[g].exchange(0, std::memory_order_relaxed)) * g_msPerTsc;
+        }
         if (s.deferred) {
             st.d3dMsDeferred += static_cast<double>(total) * g_msPerTsc;
             st.hookMsDeferred += static_cast<double>(total - original) * g_msPerTsc;
@@ -492,6 +499,11 @@ private:
 
         hook::detail::forEachContext(&harvest, &st);
         if (g_msPerTsc <= 0) st.timed = false;   // first frame: the counter is not calibrated yet
+        st.presentMs = static_cast<double>(hook::detail::lastPresentTicks()) * g_msPerTsc;
+        st.extensionCalls = g_extensionCalls.exchange(0, std::memory_order_relaxed);
+        st.extensionMs = static_cast<double>(g_extensionTicks.exchange(0, std::memory_order_relaxed)) * g_msPerTsc;
+        if (st.timed)
+            st.timingMs = static_cast<double>(hook::detail::timingSelfTicks()) * g_msPerTsc * static_cast<double>(st.callsImmediate + st.callsDeferred);
         if (st.timed) {
             g_frame.hookTimedFrame = st.frameNumber;
             g_frame.hookMsMain = st.hookMsImmediate;
@@ -626,6 +638,16 @@ const hook::ResourceRecord* Recorder::backBuffer() {
 
 void setMode(Mode m) { g_mode.store(m, std::memory_order_relaxed); }
 Mode mode() { return g_mode.load(std::memory_order_relaxed); }
+const char* callGroupName(int group) {
+    static const char* const kNames[kCallGroups] = {"other", "upload", "draw", "set_constants", "set_resources", "set_shader", "set_state"};
+    return group >= 0 && group < kCallGroups ? kNames[group] : "other";
+}
+
+void noteExtensionCall(int64_t ticks) {
+    if (ticks > 0) g_extensionTicks.fetch_add(ticks, std::memory_order_relaxed);
+    g_extensionCalls.fetch_add(1, std::memory_order_relaxed);
+}
+
 void setFullEvery(uint32_t n) { g_fullEvery.store(n, std::memory_order_relaxed); }
 
 void install() {

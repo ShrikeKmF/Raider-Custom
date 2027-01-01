@@ -25,12 +25,17 @@ struct ActiveMap {
     std::shared_ptr<std::vector<uint8_t>> own;
 };
 
+// Hooked calls in groups, so a timed frame says where our time goes.
+enum CallGroup : int { CallOther = 0, CallUpload, CallDraw, CallSetConstants, CallSetResources, CallSetShader, CallSetState, kCallGroups };
+
 // Counters are written by the thread using the context and read at Present by the immediate thread;
 // relaxed atomics make that defined without a lock prefix on the writes.
 struct ContextCounters {
     std::atomic<int64_t> ticksTotal{0};    // inside hooked calls, processor counter ticks (only on timed frames)
     std::atomic<int64_t> ticksOriginal{0}; // of that, inside the original D3D11 function
     std::atomic<uint32_t> calls{0}, draws{0}, dispatches{0}, clears{0}, writes{0};
+    std::atomic<int64_t> groupTicks[kCallGroups] = {};   // our share of ticksTotal (total less original), by CallGroup
+    std::atomic<uint32_t> groupCalls[kCallGroups] = {};
     std::atomic<uint64_t> cbBytes{0};      // constant-buffer bytes copied by the hooks
     template <class T, class V> static void add(std::atomic<T>& a, V v) { a.store(a.load(std::memory_order_relaxed) + static_cast<T>(v), std::memory_order_relaxed); }
 };
@@ -61,6 +66,11 @@ void forEachContext(void (*fn)(ContextState&, void*), void* user);
 std::shared_ptr<const std::vector<uint8_t>> constantBufferNow(ContextState& s, ResourceRecord* rec);
 // Per-call timing on/off (timed frames). Costs four reads of the processor's counter per hooked call while on.
 void setCallTiming(bool on);
+// What timing itself adds to one call's measured hook time, in counter ticks: measured once by timing
+// a hook that does nothing, in a loop. An estimate (warm caches, no original call in between).
+int64_t timingSelfTicks();
+// Counter ticks our listeners took at the start of the newest Present (the recorder, the probe, the renderer).
+int64_t lastPresentTicks();
 // Recording switched fully off: hooks still track state, but upload shadows and listeners for draws are skipped.
 void setRecording(bool on);
 // Constant-buffer contents are kept (copied at every upload) only while this is on: every frame for the

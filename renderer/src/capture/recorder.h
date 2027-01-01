@@ -47,6 +47,11 @@ using PublishedFn = void (*)(uint64_t frameNumber);
 void setPublishedCallback(PublishedFn fn);
 
 constexpr int kPassKinds = 15;
+constexpr int kCallGroups = 7;   // hook::kCallGroups
+const char* callGroupName(int group);
+// One RVExtension call took this long (processor counter ticks). Any thread.
+void noteExtensionCall(int64_t ticks);
+
 struct FrameStats {
     uint64_t frameNumber = 0;
     bool full = false;                 // DrawRecords were made for this frame
@@ -68,6 +73,15 @@ struct FrameStats {
     // Timed frames only. "d3d" = inside hooked calls including Arma's own D3D11 work; "hook" = our share of it.
     double d3dMsImmediate = 0, d3dMsDeferred = 0, hookMsImmediate = 0, hookMsDeferred = 0;
     uint32_t callsImmediate = 0, callsDeferred = 0, deferredContexts = 0;
+    // Timed frames, all contexts together: calls and our time by kind of call (hook::CallGroup order).
+    uint32_t callsByGroup[kCallGroups] = {};
+    double hookMsByGroup[kCallGroups] = {};
+    // Estimate of what the timing itself added to hookMsImmediate + hookMsDeferred (see hook::detail::timingSelfTicks).
+    double timingMs = 0;
+    // Every frame. Our listeners' time at the start of the Present before this frame's (it falls partly in
+    // this frame, partly in the one before), and Arma's calls into the extension since the last Present.
+    double presentMs = 0, extensionMs = 0;
+    uint32_t extensionCalls = 0;
     // In every mode one frame in kTimingEvery is timed (timing every call of every frame would cost more
     // than the hooks themselves). These are from the newest timed frame, whichever frame this is:
     // our own time inside hooked calls on Arma's render thread, and on its other threads together.
