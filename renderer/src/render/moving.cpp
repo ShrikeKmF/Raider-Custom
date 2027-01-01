@@ -161,7 +161,7 @@ void decodeDraw(const FrameSnapshot& frame, const DrawRecord& d, Scene& scene, c
         uint32_t firstInArray = 0;
         float textureRow = 0;
         if (!readBoneFirst(d, *vs, firstInArray) ||
-            (readVec(d, vs, "boneTextureRow", &textureRow, 1) && !(static_cast<int>(255.0f * textureRow) < 0))) {
+            (readVec(d, vs, "boneTextureRow", &textureRow, 1) && !(255.0f * textureRow <= -1.0f))) {
             leave();
             return;
         }

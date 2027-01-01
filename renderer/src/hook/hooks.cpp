@@ -101,6 +101,14 @@ std::atomic<bool> g_keepCb{true};          // constant-buffer contents are kept 
 std::atomic<int32_t> g_substituted{0};     // DISCARD maps where Arma was handed our memory and Unmap has not carried it forward yet
 std::atomic<bool> g_noSubstitute{false};   // the hooks are about to come out: no new ones
 int32_t g_stuckMaps = 0;                   // under g_installLock: such maps that outlasted an earlier removal's wait, not waited for again
+constexpr int64_t kInstanceBytesPerFrame = 4 * 1024 * 1024;
+std::atomic<int64_t> g_instanceBudget{kInstanceBytesPerFrame};   // reset each frame; in practice only Arma's render thread takes from it
+inline bool takeInstanceBudget(uint32_t bytes) {
+    const int64_t left = g_instanceBudget.load(std::memory_order_relaxed);
+    if (left < static_cast<int64_t>(bytes)) return false;
+    g_instanceBudget.store(left - static_cast<int64_t>(bytes), std::memory_order_relaxed);
+    return true;
+}
 std::atomic<bool> g_deferredDraws{false};  // a deferred context has drawn: other threads may read a constant buffer while it is mapped
 std::atomic<bool> g_creationLive{false};   // between missions: only the device's Create* hooks are in, and they only record
 std::atomic<bool> g_patched{false};        // some hook of ours is physically in Arma's functions (in use or not)
@@ -576,14 +584,22 @@ CTX_DETOUR(void, DispatchIndirect, ID3D11Buffer* args, UINT offset) {
     scope.in(); CTX_ORIG(DispatchIndirect, args, offset); scope.out();
 }
 
+// A write whose bytes are not kept: what is held for the buffer is old from now on. On a deferred
+// context the write only happens when the list runs, so it is noted with the list (no contents) and
+// the record is marked again then, in case a kept write comes in between.
+inline void unkeptWrite(ContextState* s, ResourceRecord* rec) {
+    if (!rec->missed.load(std::memory_order_relaxed)) rec->missed.store(true, std::memory_order_relaxed);
+    if (s->deferred) s->cbUploads.emplace_back(rec, nullptr);
+}
+
 // A buffer upload seen whole, with the bytes readable at 'data': keep constant-buffer contents, tell listeners.
 inline void bufferWritten(ContextState* s, ID3D11DeviceContext* c, ResourceRecord* rec, void* resource, const void* data) {
     ContextCounters::add(s->counters.writes, 1);
     if (!g_recording.load(std::memory_order_relaxed)) return;
     const bool instance = rec->instanceStream.load(std::memory_order_relaxed);
     if (rec->constantBuffer || instance) {
-        if (!g_keepCb.load(std::memory_order_relaxed) || (instance && s->deferred)) {
-            if (!rec->missed.load(std::memory_order_relaxed)) rec->missed.store(true, std::memory_order_relaxed);
+        if (!g_keepCb.load(std::memory_order_relaxed) || (instance && (s->deferred || !takeInstanceBudget(rec->width)))) {
+            unkeptWrite(s, rec);
         } else if (!s->deferred) {
             rec->writeShadow(data, rec->width);
             ContextCounters::add(s->counters.cbBytes, rec->width);
@@ -623,6 +639,7 @@ inline void bufferSeen(ContextState* s, ID3D11DeviceContext* c, ResourceRecord* 
 // by then. Other map types (NO_OVERWRITE, WRITE) are still read at Unmap.
 inline void beginConstantBufferMap(ContextState* s, ActiveMap& m, ResourceRecord* rec, D3D11_MAP type, D3D11_MAPPED_SUBRESOURCE* mapped) {
     if (type != D3D11_MAP_WRITE_DISCARD) return;
+    if (!rec->constantBuffer && !takeInstanceBudget(rec->width)) return;   // an instance buffer, and this frame's budget is spent
     // Counted first, flag read second; the remover sets the flag first and reads the count second, all in
     // one order (seq_cst). So either the remover sees this map and waits for it, or this sees the flag.
     g_substituted.fetch_add(1);
@@ -735,11 +752,11 @@ CTX_DETOUR(HRESULT, Map, ID3D11Resource* resource, UINT subresource, D3D11_MAP t
                     m.resource = resource; m.rec = rec; m.data = mapped->pData;
                     if (keep) beginConstantBufferMap(s, m, rec, type, mapped);
                     // An instance buffer written where we cannot see (not a DISCARD map): what is held is old.
-                    if (instance && !m.real) rec->missed.store(true, std::memory_order_relaxed);
+                    if (instance && !m.real) RTG_GUARDED(unkeptWrite(s, rec));
                 } else if (rec->constantBuffer || instance) {
                     // Not kept: counted, and what is held for this buffer is marked old.
                     ContextCounters::add(s->counters.writes, 1);
-                    if (!rec->missed.load(std::memory_order_relaxed)) rec->missed.store(true, std::memory_order_relaxed);
+                    RTG_GUARDED(unkeptWrite(s, rec));
                 }
             }
         }
@@ -1487,6 +1504,7 @@ bool install() {
     g_epoch.fetch_add(1, std::memory_order_relaxed);   // every known context reads its state again at its next call
     g_answeredMaps.store(0, std::memory_order_relaxed);
     g_device.store(nullptr, std::memory_order_release);   // one kept through a suspension may be gone by now
+    contentsUnseenUntilNow();   // uploads went by unseen while the hooks were out
     g_noSubstitute.store(false);
     g_creationLive.store(false, std::memory_order_release);   // 'live' covers creation from here
     g_patched.store(true, std::memory_order_release);
@@ -1665,8 +1683,17 @@ int64_t timingSelfTicks() {
 }
 
 int64_t lastPresentTicks() { return g_presentTicks.load(std::memory_order_relaxed); }
-void setRecording(bool on) { g_recording.store(on, std::memory_order_relaxed); }
-void setKeepConstantBuffers(bool on) { g_keepCb.store(on, std::memory_order_relaxed); }
+void setRecording(bool on) {
+    // Back on: uploads went by unseen while it was off.
+    if (on && !g_recording.exchange(true, std::memory_order_relaxed)) contentsUnseenUntilNow();
+    else if (!on) g_recording.store(false, std::memory_order_relaxed);
+}
+// Called once per frame by the recorder: also where the frame's instance-buffer budget starts again.
+void setKeepConstantBuffers(bool on) {
+    g_keepCb.store(on, std::memory_order_relaxed);
+    g_instanceBudget.store(kInstanceBytesPerFrame, std::memory_order_relaxed);
+}
+int64_t instanceBudgetLeft() { return g_instanceBudget.load(std::memory_order_relaxed); }
 
 void substitutedMapLost() { g_substituted.fetch_sub(1); }
 

@@ -143,7 +143,8 @@ what the timing itself adds: measured by timing a hook that does nothing, so it 
 `instanced_draws` and `instanced_with_data` (recorded frames): draws whose vertex shader, by the shader
 table, takes per-instance data from a vertex buffer, and how many of them got those bytes. They are only
 had when Arma fills that buffer whole (UpdateSubresource without a box) or through a DISCARD map, and the
-buffer is at most 256 KB. If the second number stays well under the first, Arma fills the buffer another
+buffer is at most 256 KB, for draws the renderer itself draws (not shadow or depth passes), and up to
+4 MB of such buffer contents per frame. If the second number stays well under the first, Arma fills the buffer another
 way and instanced objects will be missing from the new image: report both numbers.
 
 In every mode some frames are timed call by call (probe: the samples and one plain frame in 256;

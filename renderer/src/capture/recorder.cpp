@@ -165,7 +165,12 @@ inline bool isFullScreen(const hook::BoundState& b) {
     return b.targetWidth > 0 && b.viewport[2] >= static_cast<float>(b.targetWidth) && b.viewport[3] >= static_cast<float>(b.targetHeight);
 }
 
-inline void fillRecord(DrawRecord& r, hook::ContextState& s, const Sink& sink, bool fullScreen) {
+// Roles the renderer draws itself from recorded draws (render/moving.cpp): only these need per-instance data.
+constexpr uint32_t kInstanceRoles = (1u << static_cast<uint32_t>(PassKind::Opaque)) | (1u << static_cast<uint32_t>(PassKind::Terrain)) |
+                                    (1u << static_cast<uint32_t>(PassKind::Vegetation)) | (1u << static_cast<uint32_t>(PassKind::Transparent)) |
+                                    (1u << static_cast<uint32_t>(PassKind::Particles));
+
+inline void fillRecord(DrawRecord& r, hook::ContextState& s, const Sink& sink, bool fullScreen, uint8_t role) {
     const hook::BoundState& b = s.bound;
     r = b.proto;   // copy-assign: the record's cbs vector keeps its capacity from the last frame
     const hook::DrawCall& d = b.draw;
@@ -183,7 +188,7 @@ inline void fillRecord(DrawRecord& r, hook::ContextState& s, const Sink& sink, b
     r.screenCoverage = fullScreen ? 1.0f : 0.0f;   // only known for certain here; the probe measures the rest
     // Per-instance data, for vertex shaders the table says take some from a vertex buffer.
     const hook::ShaderRecord* vs = b.shader[0];
-    if (const uint32_t slot = vs ? vs->instanceSlot.load(std::memory_order_relaxed) : 0u; slot && !s.deferred && !d.indirect) {
+    if (const uint32_t slot = vs ? vs->instanceSlot.load(std::memory_order_relaxed) : 0u; slot && !s.deferred && !d.indirect && ((kInstanceRoles >> role) & 1u)) {
         const BufferRange& stream = r.vb[slot];
         r.instanceSlot = static_cast<uint8_t>(slot);
         r.instanceStride = stream.stride;
@@ -191,8 +196,9 @@ inline void fillRecord(DrawRecord& r, hook::ContextState& s, const Sink& sink, b
         hook::ResourceRecord* rec = hook::liveResource(reinterpret_cast<const void*>(stream.resourceId));
         if (rec && rec->kind == 0 && stream.stride) {
             // First use: its contents are kept from the next upload on. After that: a copy of this draw's range.
-            if (!rec->instanceStream.load(std::memory_order_relaxed)) rec->keepAsInstanceStream();
-            else r.instanceData = rec->copyRange(static_cast<uint64_t>(stream.offset) + static_cast<uint64_t>(d.startInstance) * stream.stride,
+            if (!rec->instanceStream.load(std::memory_order_relaxed)) {
+                if (hook::detail::instanceBudgetLeft() >= static_cast<int64_t>(rec->width)) rec->keepAsInstanceStream();
+            } else r.instanceData = rec->copyRange(static_cast<uint64_t>(stream.offset) + static_cast<uint64_t>(d.startInstance) * stream.stride,
                                                  static_cast<uint64_t>(d.instanceCount) * stream.stride);
             if (r.instanceData) ++g_frame.instancedWithData;
         }
@@ -315,7 +321,7 @@ public:
         bool keep = true;
         if (sink->full) {
             DrawRecord& r = sink->recorded < sink->draws->size() ? (*sink->draws)[sink->recorded] : sink->draws->emplace_back();
-            fillRecord(r, *s, *sink, fullScreen);
+            fillRecord(r, *s, *sink, fullScreen, role);
             if (vs && sink->cameraDraw == kNone && vs->cameraFields.load(std::memory_order_relaxed)) sink->cameraDraw = sink->recorded;
             ++sink->recorded;
             if (cutover::detail::enabled() && cutover::detail::skipDraw(*s, r, static_cast<PassKind>(role))) {

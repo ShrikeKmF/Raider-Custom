@@ -5,10 +5,13 @@ namespace rtg::capture {
 namespace {
 constexpr size_t kMaxPooled = 32768;         // vectors kept for reuse
 constexpr size_t kMaxPooledBytes = 65536;    // the largest constant buffer D3D11 allows: every snapshot comes from the pool
+constexpr size_t kSmallBytes = 4096;         // vectors up to this size are kept whatever their number
+constexpr size_t kMaxLargeBytes = 16u << 20; // all larger vectors in the pool together
 
 struct VectorPool {
     SpinLock lock;
     std::vector<std::vector<uint8_t>*> free;
+    size_t largeBytes = 0;   // capacity of the pooled vectors over kSmallBytes
 };
 VectorPool& vectorPool() {
     static VectorPool* p = new VectorPool();   // never destroyed: snapshots can outlive static destruction order
@@ -21,8 +24,12 @@ struct Recycle {
             VectorPool& pool = vectorPool();
             pool.lock.lock();
             // Only while there is room without growing the list: no allocation may happen under the spin lock.
-            const bool keep = pool.free.size() < pool.free.capacity();
-            if (keep) pool.free.push_back(v);
+            const size_t large = v->capacity() > kSmallBytes ? v->capacity() : 0;
+            const bool keep = pool.free.size() < pool.free.capacity() && pool.largeBytes + large <= kMaxLargeBytes;
+            if (keep) {
+                pool.free.push_back(v);
+                pool.largeBytes += large;
+            }
             pool.lock.unlock();
             if (keep) return;
         }
@@ -79,6 +86,7 @@ std::shared_ptr<std::vector<uint8_t>> acquireCbVector(size_t size) {
     if (!pool.free.empty()) {
         v = pool.free.back();
         pool.free.pop_back();
+        if (v->capacity() > kSmallBytes) pool.largeBytes -= v->capacity();
     }
     const bool needRoom = pool.free.capacity() == 0;
     pool.lock.unlock();

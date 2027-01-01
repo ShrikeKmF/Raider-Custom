@@ -133,6 +133,8 @@ void resetRecord(ResourceRecord& r, void* resource, uint8_t kind) {
 }
 
 std::atomic<uint64_t> g_madeAtBind{0};
+std::atomic<uint32_t> g_contentEpoch{1};
+inline uint32_t contentEpoch() { return g_contentEpoch.load(std::memory_order_relaxed); }
 
 // What the table says about a shader, copied to where the draw path reads it without a lookup.
 void applyTable(ShaderRecord& rec, const ShaderInfo* info) {
@@ -147,7 +149,7 @@ void applyTable(ShaderRecord& rec, const ShaderInfo* info) {
     uint32_t instanceSlot = 0;
     if (info && info->stage == 0)
         for (const auto& input : info->inputs)
-            if (input.second.slot >= 1 && input.second.slot < 4 && (!instanceSlot || input.second.slot < instanceSlot)) instanceSlot = input.second.slot;
+            if (input.first == "instanceWorld" && input.second.slot >= 1 && input.second.slot < 4) instanceSlot = input.second.slot;   // the name render/ reads
     rec.instanceSlot.store(static_cast<uint8_t>(instanceSlot), std::memory_order_relaxed);
     rec.shared.store(info && info->shared, std::memory_order_relaxed);
 }
@@ -178,11 +180,14 @@ Registry& registry() {
     return *r;
 }
 
+void contentsUnseenUntilNow() { g_contentEpoch.fetch_add(1, std::memory_order_relaxed); }
+
 void ResourceRecord::writeShadow(const void* data, uint32_t size) {
     lock.lock();
     if (shadow && !mapped) {
         memcpy(shadow.get(), data, size < width ? size : width);
         ++version;
+        seenEpoch = contentEpoch();
     }
     lock.unlock();
     missed.store(false, std::memory_order_relaxed);
@@ -208,7 +213,7 @@ std::shared_ptr<const std::vector<uint8_t>> ResourceRecord::copyRange(uint64_t o
     if (!size || size > kMaxInstanceStreamBytes || missed.load(std::memory_order_relaxed)) return nullptr;
     auto out = capture::acquireCbVector(static_cast<size_t>(size));
     lock.lock();
-    const bool known = shadow && !mapped && version != 0 && offset + size <= width;
+    const bool known = shadow && !mapped && version != 0 && seenEpoch == contentEpoch() && offset + size <= width;
     if (known) memcpy(out->data(), shadow.get() + offset, static_cast<size_t>(size));
     lock.unlock();
     if (!known) return nullptr;
@@ -218,7 +223,7 @@ std::shared_ptr<const std::vector<uint8_t>> ResourceRecord::copyRange(uint64_t o
 void ResourceRecord::AlignedFree::operator()(uint8_t* p) const noexcept { _aligned_free(p); }
 
 uint8_t* ResourceRecord::beginWrite(bool readersElsewhere) {
-    if (readersElsewhere) latest();   // the contents from before the map stay readable while Arma overwrites the shadow
+    if (readersElsewhere && constantBuffer) latest();   // the contents from before the map stay readable while Arma overwrites the shadow
     lock.lock();   // waits out a snapshot copy in progress, so no reader ever sees a half-written buffer
     uint8_t* memory = shadow.get();
     mapped = memory != nullptr;
@@ -232,6 +237,7 @@ bool ResourceRecord::endWrite() {
     if (was) {
         mapped = false;
         ++version;
+        seenEpoch = contentEpoch();
     }
     lock.unlock();
     if (was) missed.store(false, std::memory_order_relaxed);
@@ -245,15 +251,21 @@ void ResourceRecord::adopt(const std::shared_ptr<const std::vector<uint8_t>>& co
         if (!mapped) memcpy(shadow.get(), contents->data(), n);   // mapped: Arma is writing there; its Unmap decides the contents
         snapshot = contents;
         snapshotVersion = ++version;
+        seenEpoch = contentEpoch();
     }
     lock.unlock();
-    missed.store(false, std::memory_order_relaxed);
+    // No contents: the list wrote the buffer where the hooks could not keep the bytes.
+    missed.store(!contents, std::memory_order_relaxed);
 }
 
 std::shared_ptr<const std::vector<uint8_t>> ResourceRecord::latest() {
     std::shared_ptr<const std::vector<uint8_t>> result;
     if (missed.load(std::memory_order_relaxed)) return result;
     lock.lock();
+    if (seenEpoch != contentEpoch()) {
+        lock.unlock();
+        return result;
+    }
     bool stale = shadow && !mapped && version != 0 && (!snapshot || snapshotVersion != version);
     // Mapped: the shadow is being overwritten. Only a snapshot of exactly the contents before the map is
     // right; an older one would be wrong contents, so then there is nothing to give.
@@ -348,6 +360,7 @@ ResourceRecord* registerBuffer(ID3D11Resource* buffer, const void* descIn, const
         if (rec->shadow && data) {
             memcpy(rec->shadow.get(), data, desc.ByteWidth);
             rec->version = 1;
+            rec->seenEpoch = contentEpoch();
         }
         rec->lock.unlock();
     } else if (data && desc.Usage != D3D11_USAGE_DYNAMIC) {

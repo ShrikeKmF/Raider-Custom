@@ -31,7 +31,7 @@ struct ShaderRecord {
     // Constant buffers the table names a field in for this shader: bit (16 * stage + slot), stage 0 vs 1 ps 2 gs.
     // These are the only ones copied per draw for the renderer; 0 while the table has no entry.
     std::atomic<uint64_t> tableCb{0};
-    // Vertex shaders: the vertex-buffer slot (1..3) the table names a per-instance input in, 0 if none.
+    // Vertex shaders: the vertex-buffer slot (1..3) of the table's input named "instanceWorld", 0 if none.
     std::atomic<uint8_t> instanceSlot{0};
     // Vertex shaders the table marks "shared": the pixel shader's role is the draw's role when it has one.
     std::atomic<bool> shared{false};
@@ -80,6 +80,11 @@ struct ResourceRecord {
     void keepAsInstanceStream();      // no-op for buffers over kMaxInstanceStreamBytes
     // Bytes [offset, offset + size) of the kept contents; null if they are not known to be current.
     std::shared_ptr<const std::vector<uint8_t>> copyRange(uint64_t offset, uint64_t size);
+
+    // Under 'lock': the value of the registry's content epoch when the contents were last seen whole.
+    // The epoch moves on whenever writes may have gone by unseen (recording was off, the hooks were out):
+    // what was held before that is then not handed out until it has been written again.
+    uint32_t seenEpoch = 0;
 
     void writeShadow(const void* data, uint32_t size);
     void adopt(const std::shared_ptr<const std::vector<uint8_t>>& contents);   // a deferred upload reached the immediate context
@@ -137,6 +142,9 @@ inline V* findFast(const PtrMap<V>& map, const void* key) {
     if (value) e = Entry{key, &map, value};
     return value;
 }
+
+// Writes may have gone by unseen up to now: no buffer contents held from before are handed out again.
+void contentsUnseenUntilNow();
 
 inline ResourceRecord* liveResource(const void* object) {
     ResourceRecord* r = object ? findFast(registry().resources, object) : nullptr;

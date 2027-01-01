@@ -76,6 +76,10 @@ void setRecording(bool on);
 // Constant-buffer contents are kept (copied at every upload) only while this is on: every frame for the
 // renderer, sampled frames only for the probe. Off, an upload costs a lookup and a flag.
 void setKeepConstantBuffers(bool on);
+// Bytes of instance-buffer contents the hooks may still copy this frame (see ResourceRecord::instanceStream).
+// Each DISCARD map of such a buffer costs its whole width; past the budget those maps are left alone
+// and the buffer's contents count as unknown.
+int64_t instanceBudgetLeft();
 // False makes every hook a plain jump to the original (safety::trip). True only has effect while installed.
 void setLive(bool live);
 // A constant buffer died or was registered anew while Arma still held our memory for it: that map is
